@@ -2,8 +2,8 @@
 
 Current phase and checklist for JARVIS development.
 
-## Active Phase: Phase 0 — Python CLI Prototype (Gate 0 Ready for Review)
-- **Status:** Core Phase 0 prototype passed **15/15 tests** on Linux VM (`0.746s`) & Android `CPH2359` (`0.321s`). Real local LLM benchmark (`llama.cpp b13866` + `Qwen3.5-0.8B-Q4_K_M.gguf`, `507.8 MiB`, SHA-256 verified) completed on Linux VM CPU (`1.13 GB` peak RSS, `~31 tok/s`, `2/4` unseen tool calls). Waiting on user OK: benchmark `Qwen3.5-2B` / test prompt improvements, upgrade Phase 0 utilities, or start Phase 1 (Tauri v2 + GitHub Actions CI).
+## Active Phase: Phase 0 — Python CLI Prototype (Gate 0 Ready for Sign-Off)
+- **Status:** Core Phase 0 prototype passed **15/15 tests** on Linux VM (`0.746s`) & Android `CPH2359` (`0.321s`). Real local LLM benchmarks (`llama.cpp b13866`) completed on Linux VM CPU for both **Tier 0 (`Qwen3.5-0.8B-Q4_K_M`: `1.13 GB` peak RSS, `~31 tok/s`, `2/4` unseen tools)** and **Tier 1 (`Qwen3.5-2B-Q4_K_M`: `2.20 GB` peak RSS, `~15 tok/s`, `3/4` exact / `4/4` functionally right tools, strong Hinglish & Hindi)**. Ready for user OK to start **Phase 1 (Tauri v2 desktop app + GitHub Actions CI)**.
 
 ## What Changed in Phase 0
 - Added config-driven setup (no hardcoded model names):

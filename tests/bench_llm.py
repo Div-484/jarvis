@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import secrets
@@ -26,7 +27,6 @@ from jarvis_cli.permissions import PermissionGate
 from jarvis_cli.tools import ToolRegistry
 
 SERVER_BIN = ROOT / "bin" / "llama-b13866" / "llama-server"
-MODEL_PATH = ROOT / "models" / "Qwen3.5-0.8B-Q4_K_M.gguf"
 
 
 def _read_proc_mem_mb(pid: int) -> dict[str, float]:
@@ -67,9 +67,9 @@ def _check_unauth_rejected(url: str) -> int:
         return exc.code
 
 
-def _stream_bench(url: str, token: str, prompt: str, max_tokens: int = 80) -> dict[str, object]:
+def _stream_bench(url: str, token: str, model_id: str, prompt: str, max_tokens: int = 80) -> dict[str, object]:
     payload = {
-        "model": "qwen3.5-0.8b-q4_k_m",
+        "model": model_id,
         "messages": [
             {"role": "system", "content": "Reply concisely in 1-2 short sentences."},
             {"role": "user", "content": prompt},
@@ -121,9 +121,10 @@ def _stream_bench(url: str, token: str, prompt: str, max_tokens: int = 80) -> di
 
 
 def main() -> int:
-    if not SERVER_BIN.exists() or not MODEL_PATH.exists():
-        print("Missing llama-server or model file.", file=sys.stderr)
-        return 1
+    parser = argparse.ArgumentParser(description="Benchmark local llama.cpp server using config/models.json")
+    parser.add_argument("--tier", default="tier_0", help="Tier key from config/models.json (e.g. tier_0, tier_1)")
+    parser.add_argument("--ctx", type=int, default=None, help="Override context length for apples-to-apples comparisons")
+    args = parser.parse_args()
 
     token = secrets.token_hex(16)
     os.environ["JARVIS_LLM_TOKEN"] = token
@@ -138,16 +139,22 @@ def main() -> int:
         shutil.copy2(ROOT / "config" / "app.json", proj / "config" / "app.json")
         (proj / "workspace" / "budget_2026.txt").write_text("Monthly budget note: 25000 INR.", encoding="utf-8")
 
-        cfg = load_config(proj, override_tier="tier_0")
+        cfg = load_config(proj, override_tier=args.tier)
+        model_path = ROOT / "models" / cfg.model_tier.file_name
+        ctx_len = args.ctx or cfg.model_tier.context_length
+        if not SERVER_BIN.exists() or not model_path.exists():
+            print(f"Missing llama-server ({SERVER_BIN}) or model ({model_path}).", file=sys.stderr)
+            return 1
+
         base_url = f"http://{cfg.llm_server.host}:{cfg.llm_server.port}"
         threads = str(max(1, os.cpu_count() or 2))
 
         cmd = [
             str(SERVER_BIN),
-            "--model", str(MODEL_PATH),
+            "--model", str(model_path),
             "--host", cfg.llm_server.host,
             "--port", str(cfg.llm_server.port),
-            "--ctx-size", str(cfg.model_tier.context_length),
+            "--ctx-size", str(ctx_len),
             "--threads", threads,
             "--api-key", token,
             "--no-webui",
@@ -161,9 +168,9 @@ def main() -> int:
             mem_loaded = _read_proc_mem_mb(proc.pid)
             unauth_status = _check_unauth_rejected(cfg.llm_server.url)
 
-            print(f"=== LLAMA.CPP SERVER READY ===")
-            print(f"Model: {MODEL_PATH.name} ({round(MODEL_PATH.stat().st_size / (1024**2), 1)} MiB)")
-            print(f"Context: {cfg.model_tier.context_length} | Threads: {threads} | Load time: {load_ms}ms")
+            print(f"=== LLAMA.CPP SERVER READY ({cfg.active_tier}) ===")
+            print(f"Model: {model_path.name} ({round(model_path.stat().st_size / (1024**2), 1)} MiB)")
+            print(f"Context: {ctx_len} | Threads: {threads} | Load time: {load_ms}ms")
             print(f"Memory (model loaded): {mem_loaded}")
             print(f"Unauthenticated HTTP status: {unauth_status} (expected 401)")
 
@@ -175,7 +182,7 @@ def main() -> int:
                 "कंप्यूटर में RAM का क्या काम होता है? एक वाक्य में बताओ।",
             ]
             for p in prompts:
-                res = _stream_bench(cfg.llm_server.url, token, p, max_tokens=64)
+                res = _stream_bench(cfg.llm_server.url, token, cfg.model_tier.model_id, p, max_tokens=64)
                 print(json.dumps(res, ensure_ascii=False))
 
             # End-to-end JarvisAgent tests with live LLM (paraphrased prompts that bypass regex router!)

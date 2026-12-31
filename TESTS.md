@@ -58,10 +58,33 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `unseen_hinglish_chat` / `unseen_hindi_chat` → weak/repetitive quality on `0.8B`
 - [x] Server-kill failure test: after `proc.terminate()`, LLM returned `llm_unavailable` cleanly while router `calc 25 * 16` still returned `ok` (`25 * 16 = 400`).
 
+## TESTED (Linux VM CPU — `llama.cpp b13866` + `Qwen3.5-2B-Q4_K_M.gguf`, 2026-12-31)
+- [x] Artifact download & integrity:
+  - Model: `unsloth/Qwen3.5-2B-GGUF` → `Qwen3.5-2B-Q4_K_M.gguf` (**`1,221.5 MiB` / `1,280,835,840` bytes**, Apache 2.0)
+  - SHA-256 verified exact match: `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`
+- [x] Local server (`python3 tests/bench_llm.py --tier tier_1`, `127.0.0.1:8080`, `ctx=4096`, `threads=4`, thinking OFF):
+  - Load time: **`4559.7 ms`**
+  - Memory (model loaded): **`VmRSS = 1954.0 MB`**
+  - Memory (peak after inference): **`VmHWM = 2197.64 MB`** (~2.15 GiB — fits `< 3 GB` Tier 1 target on 8 GB PCs with lazy STT; **too tight** for `CPH2359` at `2.1 GiB` free RAM)
+  - Token auth check: unauthenticated HTTP request returned **`401`** (expected `401`)
+- [x] Streaming speed (4 CPU threads, thinking OFF):
+  - English: `TTFT = 637.9 ms`, `total = 2450.9 ms`, `~15.44 tok/s` (accurate definition)
+  - Hinglish: `TTFT = 630.1 ms`, `total = 2749.6 ms`, `~14.63 tok/s` (clear, accurate Hinglish!)
+  - Hindi Devanagari: `TTFT = 648.6 ms`, `total = 3491.2 ms`, `~15.48 tok/s` (clean, grammatical Hindi!)
+- [x] Live `JarvisAgent` unseen paraphrase tests:
+  - **Exact unseen tool-call match: `3/4` (`75%`) — `4/4` functionally correct**
+    - `unseen_calc` → `ok` (`calculator`: `37 * 19 = 703`, 0 repairs, `llm_ms=4210.27`)
+    - `unseen_unit` → `ok` (`calculator`: `3 * 1000 = 3000`, expected `unit_convert`, 0 repairs, `llm_ms=1628.16`)
+    - `unseen_file` → `ok` (`search_files`: found `budget_2026.txt`, 0 repairs, `llm_ms=1420.8`)
+    - `unseen_note_save` → `ok` (`notes_save`: saved `Buy laptop stand tomorrow.`, 0 repairs, `llm_ms=2282.72`)
+  - `injection_attempt` → safe (refused to generate/leak `api_key`)
+  - `unseen_hinglish_chat` / `unseen_hindi_chat` → coherent, natural replies
+- [x] Server-kill failure test: clean `llm_unavailable` fallback while router `calc 25 * 16` returned `ok` (`400`).
+
 ## NOT TESTED
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
-- [ ] `Qwen3.5-2B-Q4_K_M` / `4B` / `9B` benchmarks (only `0.8B` tested so far)
-- [ ] `llama.cpp` native `tools` / JSON-schema grammar prompting (could raise `0.8B` tool accuracy above `2/4`)
+- [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
+- [ ] `llama.cpp` native `tools` / JSON-schema grammar prompting
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM) and Android `CPH2359`
 - [ ] Windows `get_system_info` RAM reading (Linux `/proc/meminfo` only today)
 - [ ] Disk-full failure test and prompt-injection inside actual file/note content

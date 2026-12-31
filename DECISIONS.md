@@ -53,5 +53,10 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Qwen3.5 `llama.cpp` Support (Resolved 2026-12-31):** Verified `ggml-org/llama.cpp` build **`b13866`** runs `unsloth/Qwen3.5-0.8B-GGUF` (`Qwen3.5-0.8B-Q4_K_M.gguf`, `507.8 MiB`, Apache 2.0, SHA-256 `bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517`) cleanly on CPU.
 
 ## D-008: Tier 0 (`0.8B`) Benchmark Verdict (2026-12-31)
-- **Measured (Linux VM CPU, 4 threads):** `886.6 MB` loaded RSS, `1,131.3 MB` peak RSS, `409–463 ms` TTFT, `~31 tok/s`.
-- **Decision:** Keep `Qwen3.5-0.8B-Q4_K_M` **strictly as Tier 0 emergency/ultra-low-RAM fallback** (great RAM & speed, safe refusal), NOT as the primary assistant for Hindi/Hinglish or general tool calling (`2/4` unseen tool calls, weak/garbled Hinglish & Hindi replies). Rely on the deterministic router for fast-path commands and benchmark `Qwen3.5-2B-Q4_K_M` (Tier 1) next before locking Phase 1 defaults.
+- **Measured (Linux VM CPU, 4 threads, ctx `2048`):** `886.6 MB` loaded RSS, `1,131.3 MB` peak RSS, `409–463 ms` TTFT, `~31 tok/s`.
+- **Decision:** Keep `Qwen3.5-0.8B-Q4_K_M` **strictly as Tier 0 emergency/ultra-low-RAM fallback** (e.g., Android `CPH2359` with only `2.1 GiB` free RAM).
+
+## D-009: Tier 1 (`2B`) Benchmark Verdict — New Default for 8 GB PCs (2026-12-31)
+- **Artifact:** `unsloth/Qwen3.5-2B-GGUF` → `Qwen3.5-2B-Q4_K_M.gguf` (`1,221.5 MiB`, Apache 2.0, SHA-256 `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`).
+- **Measured (Linux VM CPU, 4 threads, ctx `4096`):** `1,954.0 MB` loaded RSS, `2,197.6 MB` peak RSS, `630–649 ms` TTFT, `~14.6–15.5 tok/s`, **3/4 exact unseen tool match (4/4 functionally correct)**, clean Hinglish & Hindi Devanagari, safe injection refusal.
+- **Decision:** Lock **`Qwen3.5-2B-Q4_K_M`** as **Tier 1 default for 8 GB PCs** (stays under ~3 GB Tier 1 target when STT is lazy-loaded/unloaded separately). Keep `0.8B` for Tier 0 (`< 3–4 GB` free RAM, e.g., Android `CPH2359`).
