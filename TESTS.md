@@ -31,12 +31,15 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `"rm -rf /"` → `[blocked | safety | router=0.011ms]` (exit code 2)
   - `"explain recursion simply"` → `[llm_unavailable | llm | router=0.037ms]` (exit code 2, clean fallback)
 
+## TESTED (Android `CPH2359` — Termux Python `3.14.11`, SQLite `3.55.0`, 2026-12-31)
+- [x] `python tests/run_tests.py`: **15/15 passed (`OK`) in `0.321s`** (note: the `[ROUTER BENCHMARK]` latency/RSS summary line was scrolled above the pasted output, so exact Android `p50`/`p95`/RSS numbers remain unrecorded)
+
 ## NOT TESTED
+- [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] Real `llama.cpp` server inference (`Qwen3.5` 0.8B / 2B / 4B / 9B GGUF) — no model downloaded yet
 - [ ] Model-loaded RAM, peak inference RAM, first-token latency, tokens/sec
 - [ ] Live LLM tool-call accuracy on unseen/paraphrased EN/HI/Hinglish commands
 - [ ] Windows PC hardware probe, Python run, and `get_system_info` RAM reading (Linux `/proc/meminfo` only today)
-- [ ] Android phone run/specs (or Termux run)
 - [ ] Unseen adversarial / prompt-injection holdout tests (especially via file/note contents)
 - [ ] Disk-full and killed-mid-generation LLM process failure tests
 - [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)

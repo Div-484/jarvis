@@ -2,8 +2,8 @@
 
 Current phase and checklist for JARVIS development.
 
-## Active Phase: Phase 0 — Python CLI Prototype (Core Complete on Linux VM; Hardware/LLM Gate Pending)
-- **Status:** Core Phase 0 prototype implemented & tested on Linux VM **without** a downloaded LLM. Waiting on user's Windows PC (or explicit OK for a small VM CPU LLM test) to finish real LLM + Windows hardware benchmarks before closing Gate 0.
+## Active Phase: Phase 0 — Python CLI Prototype (Tested on Linux VM + Android `CPH2359`; Real LLM Gate Pending)
+- **Status:** Core Phase 0 prototype passed **15/15 tests** on both Linux VM (`0.746s`) and Android `CPH2359` Termux (`0.321s`), **without** a downloaded LLM. Waiting on approval for real LLM benchmark (`Qwen3.5-0.8B` ~1.2 GB) or next Phase 0 upgrades before closing Gate 0.
 
 ## What Changed in Phase 0
 - Added config-driven setup (no hardcoded model names):
