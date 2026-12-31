@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "active_tier": "tier_1",
+  "offline_only": true,
+  "llm_server": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "path": "/v1/chat/completions",
+    "timeout_seconds": 30,
+    "token_env_var": "JARVIS_LLM_TOKEN",
+    "temperature": 0.1,
+    "max_tokens": 512
+  },
+  "agent": {
+    "max_steps": 4,
+    "max_repair_attempts": 1,
+    "router_target_ms": 300
+  },
+  "storage": {
+    "db_path": "data/jarvis.db",
+    "audit_log_path": "logs/audit.jsonl",
+    "allowed_search_dirs": [
+      "workspace"
+    ],
+    "max_search_results": 20,
+    "max_file_read_bytes": 65536
+  },
+  "permissions": {
+    "auto_allow": [
+      "read",
+      "navigate"
+    ],
+    "require_approval": [
+      "write",
+      "execute",
+      "sensitive"
+    ],
+    "disabled": [
+      "external"
+    ],
+    "allow_voice_approval_for_destructive": false
+  },
+  "language": {
+    "supported": [
+      "en",
+      "hi",
+      "hinglish"
+    ],
+    "default_reply_style": "concise"
+  }
+}

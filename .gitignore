@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# JARVIS local runtime data (NEVER commit user data or logs)
+data/
+logs/
+workspace/*
+!workspace/.gitkeep
+
+# Local models & binaries
+models/
+bin/
+*.gguf
+*.bin
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

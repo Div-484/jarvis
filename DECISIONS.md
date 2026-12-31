@@ -1,0 +1,53 @@
+# DECISIONS.md
+
+Record of architectural, product, licensing, and engineering decisions for JARVIS.
+
+## D-001: Public Product, Zero User Data to Creator
+- **Status:** Accepted
+- **Decision:** Build JARVIS as a free, shareable, local-first personal assistant for any user. Zero telemetry, zero user accounts, zero creator-hosted backend for user data. All user data stays locally on the user's device.
+- **Reason:** User requirement — everyone gets their own personal JARVIS and no data comes back to the creator.
+
+## D-002: Distribution Model ("One File per OS" + Separate Model Pack)
+- **Status:** Accepted (pending user confirmation on model download UX)
+- **Decision:** Ship one small installer per OS (`.exe`, `.dmg`, `.AppImage`/`.deb`, `.apk`; iOS via App Store/TestFlight when ready) and download or import local AI model packs separately with SHA-256 verification.
+- **Reason:** A single universal binary cannot run on Windows, macOS, Linux, Android, and iOS. Bundling 1.2–6.6 GB models inside the installer breaks updates, App Store limits, and low-RAM/low-storage usability.
+
+## D-003: Cross-Platform Stack & Zero-Bloat Runtime
+- **Status:** Proposed (to verify in Phase 0–1)
+- **Decision:**
+  - Phase 0: Python CLI prototype strictly for benchmarking LLM accuracy, tool-calling, router latency, and FTS5 behavior (not representative of final idle RAM).
+  - Phase 1+: Tauri v2 + Rust core + lightweight web UI, `llama.cpp` sidecar (desktop) / linked library (mobile), `whisper.cpp` (STT), OS-native TTS first, SQLite + FTS5.
+- **Reason:** Beats Electron RAM overhead on 8 GB / i5-U machines; avoids requiring Python or Docker for end users.
+
+## D-004: Keep Everything Off C: Drive on User's Dev PC
+- **Status:** Accepted
+- **Decision:** All JARVIS project files, virtual environments, Rust/Cargo caches, and model files must be stored on the user's ~200 GB secondary drive, NOT `C:\` (only 10–15 GB free).
+- **Reason:** Filling `C:\` below a few GB destabilizes Windows and causes failed builds/updates.
+
+## D-005: Scope Pushback — v1 Core Pillars ("Iron Man JARVIS" Reality Check)
+- **Status:** Proposed (awaiting user OK)
+- **Decision:** Build the "do anything" vision incrementally via a strict Tool Registry + Permission Gate + future MCP plugin system. Proposed v1 pillars:
+  1. Fast conversation + exact utilities (calculator, unit converter, timers/reminders)
+  2. Voice-first push-to-talk (STT + TTS + interrupt)
+  3. Safe OS system control (allowlisted apps, volume, battery/CPU/RAM/disk, screenshot)
+  4. Safe local files (search, open, summarize, move/trash with confirmation in allowed folders)
+  5. Local memory (editable, exportable, deletable) + user routines
+- **Reason:** Trying to ship "everything" at once produces an unreliable demo. Small local models need tight tools, validation, and confirmations.
+
+## D-006: Verified Component Licenses (Ongoing Register)
+| Component | License | Verified Source | Redistribution Notes |
+|---|---|---|---|
+| `ggml-org/llama.cpp` | MIT | GitHub `LICENSE` (checked 2026-12-31) | Preserve copyright & license notice |
+| `ggml-org/whisper.cpp` | MIT | GitHub `LICENSE` (checked 2026-12-31) | Preserve copyright & license notice |
+| OpenAI Whisper weights | MIT | Public release / guide check (re-verify exact Hugging Face card before bundling) | Preserve license notice |
+| `Qwen/Qwen3.5` (0.8B / 2B / 4B / 9B) | Apache 2.0 | Hugging Face `Qwen/Qwen3.5-2B`, `Qwen3.5-4B`, `Qwen3.5-9B` (checked 2026-12-31) | Preserve Apache 2.0 notice + verify derivative GGUF card before distribution |
+| SQLite | Public Domain | Pending official page re-check in Phase 0 | N/A |
+| SQLCipher (if chosen for DB encryption) | Pending check | NOT YET VERIFIED | Must verify license + cross-platform Windows/mobile build cost before Phase 3 |
+| Wake word (`sherpa-onnx` / `openWakeWord` + weight files) | Pending check | NOT YET VERIFIED | Verify engine AND each wake-word weight file separately in Phase 5 |
+| TTS upgrade (Piper / Kokoro-82M) | Pending check | Kokoro-82M Apache 2.0 noted in search; verify exact repo/voice files before bundling | Re-verify every voice pack license individually |
+
+## D-007: Open Risks Flagged from Master Prompt v2
+- **Tier 1 RAM Target (`< ~3 GB` app + models):** Tight when `qwen3.5:2b` (~2.7 GB download) runs alongside STT. Plan: lazy load/unload STT and LLM separately; measure real peak RAM in Phase 0.
+- **SQLite Encryption vs. FTS5:** Standard SQLite has no built-in encryption. SQLCipher adds native build complexity across 5 OSes; column encryption breaks FTS5 search. Decide before Phase 3.
+- **Mobile Testing & Real RAM Finding (2026-12-31):** User's Android device is **CPH2359** (Android 14, `aarch64`, 8 cores, `7.3 GiB` total RAM with **`2.1 GiB` available**, `2.6 GiB` swap used, `44 GB` free storage). Even an "8 GB" phone only had ~2.1 GiB free RAM under normal background load — confirming **Tier 0 (`qwen3.5:0.8b` ~1.2 GB)** is the realistic safe target on this phone (`2b` ~2.7 GB risks Android LMK kill / swap thrash). User has no Mac/iPhone yet; macOS/iOS builds require CI and eventually a Mac + Apple Developer account for signing/App Store.
+- **Qwen3.5 `llama.cpp` Support:** Confirm the downloaded `llama.cpp` release supports the `qwen35` GGUF architecture before locking the binary version.
