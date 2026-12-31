@@ -32,7 +32,8 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `"explain recursion simply"` → `[llm_unavailable | llm | router=0.037ms]` (exit code 2, clean fallback)
 
 ## TESTED (Android `CPH2359` — Termux Python `3.14.11`, SQLite `3.55.0`, 2026-12-31)
-- [x] `python tests/run_tests.py`: **15/15 passed (`OK`) in `0.321s`** (note: the `[ROUTER BENCHMARK]` latency/RSS summary line was scrolled above the pasted output, so exact Android `p50`/`p95`/RSS numbers remain unrecorded)
+- [x] `python tests/run_tests.py`: **15/15 passed (`OK`) in `0.247s`** (earlier run `0.321s`; `[ROUTER BENCHMARK]` line scrolled above pasted output)
+- [x] Interactive CLI (`python -m jarvis_cli.cli`): launched cleanly (`Offline-only: True`), `"hi"` returned clean `[llm_unavailable|llm|0.084ms]` fallback without crash, `"exit"` exited cleanly. *(Note: CLI currently reads static `active_tier: tier_1` from `app.json` instead of auto-selecting `tier_0` on `2.1 GiB` free RAM like Rust `hardware.rs` does.)*
 
 ## TESTED (Linux VM CPU — `llama.cpp b13866` + `Qwen3.5-0.8B-Q4_K_M.gguf`, 2026-12-31)
 - [x] Artifact download & integrity:
@@ -105,9 +106,9 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 ## TESTED (Phase 1.5 — Linux VM Build & Rust Unit Tests, 2026-12-31)
 - [x] Frontend (`app/`, `npm run build`): zero TS errors, built in **`805ms`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `242.41 kB`)
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **10/10 passed in `0.18s`** (added `model_import_verifies_sha256_rejects_mismatch_and_deletes_cleanly` and `sidecar_thread_capping_and_missing_model_error`)
+- [x] GitHub Actions CI run `52994325715` (`2a3d91a`): **`success`** (Phase 0 Python + Windows NSIS `.exe` + Linux `.deb`)
 
 ## NOT TESTED
-- [ ] Phase 1.5 GitHub Actions CI run (pending push)
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
 - [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
