@@ -7,16 +7,16 @@
       "min_total_ram_gb": 0,
       "model_id": "qwen3.5-0.8b-q4_k_m",
       "family": "Qwen/Qwen3.5-0.8B",
-      "file_name": "pending-verified-gguf-name",
-      "approx_download_gb": 1.2,
+      "file_name": "Qwen3.5-0.8B-Q4_K_M.gguf",
+      "approx_download_gb": 0.51,
       "context_length": 2048,
       "thinking_enabled": false,
       "stt_model": "whisper-tiny",
       "tts_backend": "os_native",
       "keep_alive_seconds": 60,
-      "license": "Apache-2.0 (base weights; re-verify derivative GGUF card)",
-      "sha256": null,
-      "download_url": null
+      "license": "Apache-2.0 (verified on unsloth/Qwen3.5-0.8B-GGUF & base Qwen/Qwen3.5-0.8B)",
+      "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+      "download_url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
     },
     "tier_1": {
       "label": "Minimum Target (i5-U, 8 GB RAM, integrated GPU)",
