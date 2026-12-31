@@ -60,3 +60,9 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Artifact:** `unsloth/Qwen3.5-2B-GGUF` → `Qwen3.5-2B-Q4_K_M.gguf` (`1,221.5 MiB`, Apache 2.0, SHA-256 `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`).
 - **Measured (Linux VM CPU, 4 threads, ctx `4096`):** `1,954.0 MB` loaded RSS, `2,197.6 MB` peak RSS, `630–649 ms` TTFT, `~14.6–15.5 tok/s`, **3/4 exact unseen tool match (4/4 functionally correct)**, clean Hinglish & Hindi Devanagari, safe injection refusal.
 - **Decision:** Lock **`Qwen3.5-2B-Q4_K_M`** as **Tier 1 default for 8 GB PCs** (stays under ~3 GB Tier 1 target when STT is lazy-loaded/unloaded separately). Keep `0.8B` for Tier 0 (`< 3–4 GB` free RAM, e.g., Android `CPH2359`).
+
+## D-010: Phase 1 Tauri v2 Implementation Choices (2026-12-31)
+- **No TLS in `reqwest`:** `reqwest 0.13.6` configured with `default-features = false, features = ["json"]` because the offline-only LLM client exclusively uses loopback HTTP (`127.0.0.1`). Smaller binary, zero OpenSSL/aws-lc cross-compile pain on Windows/mobile.
+- **Bundled SQLite FTS5:** `rusqlite 0.44.0` with `features = ["bundled"]` verified FTS5 `unicode61` works out-of-the-box for English and Hindi Devanagari.
+- **Vite 8 default minifier:** Uses built-in Oxc minifier (no deprecated `esbuild` minify option needed).
+- **Non-blocking DB lock:** `Mutex<MemoryStore>` is never held across `.await`, keeping `emergency_stop` and `wipe_all_data` responsive and guaranteeing `Send` futures.

@@ -2,37 +2,32 @@
 
 Current phase and checklist for JARVIS development.
 
-## Active Phase: Phase 0 — Python CLI Prototype (Gate 0 Ready for Sign-Off)
-- **Status:** Core Phase 0 prototype passed **15/15 tests** on Linux VM (`0.746s`) & Android `CPH2359` (`0.321s`). Real local LLM benchmarks (`llama.cpp b13866`) completed on Linux VM CPU for both **Tier 0 (`Qwen3.5-0.8B-Q4_K_M`: `1.13 GB` peak RSS, `~31 tok/s`, `2/4` unseen tools)** and **Tier 1 (`Qwen3.5-2B-Q4_K_M`: `2.20 GB` peak RSS, `~15 tok/s`, `3/4` exact / `4/4` functionally right tools, strong Hinglish & Hindi)**. Ready for user OK to start **Phase 1 (Tauri v2 desktop app + GitHub Actions CI)**.
+## Active Phase: Phase 1 — Tauri v2 Desktop App (Core Built & Tested on Linux VM; CI & Real Hardware Pending)
+- **Status:** Phase 1 Tauri v2 + Rust + React/TS desktop app implemented inside `app/` and `.github/workflows/build.yml` added. Frontend builds in `427ms` (`6.18 kB` CSS, `238.39 kB` JS); Rust backend compiles cleanly and passes **8/8 tests (`0.21s`)**, including all **110/110 multilingual commands** and bundled SQLite FTS5. Pushing to GitHub triggers Windows (`.exe` NSIS) and Linux (`.deb`) cloud builds.
 
-## What Changed in Phase 0
-- Added config-driven setup (no hardcoded model names):
-  - `config/models.json` (Tier 0–3: `Qwen3.5` 0.8B/2B/4B/9B metadata, licenses, context lengths, thinking toggle, SHA-256 placeholders)
-  - `config/app.json` (loopback `127.0.0.1`, timeouts, max steps, repair attempts, sandboxed folders, fail-closed permissions)
-- Added stdlib-only Python 3.12 prototype (`jarvis_cli/`):
-  - `config.py`, `audit.py` (JSONL + secret redaction), `permissions.py` (6 tiers + voice-approval block on destructive actions), `memory.py` (SQLite + FTS5 `unicode61` + secret guard + corruption check)
-  - `tools.py` (exact AST `calculator`, `unit_convert`, `get_system_info`, sandboxed `search_files` with traversal/symlink guards, `notes_save`/`notes_search`)
-  - `router.py` (fast-path deterministic router for English, Hindi Devanagari, and Hinglish + pre-LLM safety blocks)
-  - `llm_client.py` (loopback OpenAI-compatible HTTP client for `llama.cpp`, bearer token from env, thinking toggle hint)
-  - `agent.py` (router → tool | LLM → validated tool call → 1 repair attempt → permission gate → execute → verify)
-  - `cli.py` (interactive CLI + `--once` + `--channel` + explicit approval prompt)
-- Fixed real bug found by tests: Python `\b` word boundary broke Devanagari matching (`बैटरी कितनी है`) in `router.py`. Separated ASCII `\b` terms from Devanagari terms.
-- Added `tests/test_commands.json` (110 EN/HI/Hinglish/ambiguous/malicious/chat commands), `tests/run_tests.py`, and `README.md`.
+## What Changed in Phase 1
+- `app/` — Vite 8 + React 19 + TypeScript strict dark HUD:
+  - Lightweight pure-CSS animated `Orb` (`idle`/`listening`/`thinking`/`speaking`, respects `prefers-reduced-motion`, ARIA live status)
+  - Big **STOP** button (`Escape` shortcut) cancelling active operations & clearing pending approvals
+  - `ApprovalModal` showing exact JSON arguments, permission level, tool name, and source before executing `write`/`execute`/`sensitive`
+  - Tabs: Chat, Models & Hardware (auto-recommended tier + SHA-256 + license view), Activity Log (redacted JSONL tail), Permissions (one-click local data wipe), Settings
+- `app/src-tauri/` — Tauri v2.13.1 + Rust core (`src/core/`):
+  - `config.rs` (reads shared `config/app.json` + `config/models.json`, enforces loopback `127.0.0.1`)
+  - `hardware.rs` (`sysinfo 0.40.5` probe; drops to `tier_0` whenever available RAM `< 3.5 GB`)
+  - `audit.rs` (JSONL append-only + secret/token redaction + wipe)
+  - `permissions.rs` (6-level fail-closed policy; blocks voice-only approval on destructive levels)
+  - `memory.rs` (bundled `rusqlite 0.44.0` + FTS5 `unicode61`, secret guard, chat history, one-click wipe)
+  - `tools.rs` (recursive-descent exact calculator, unit convert, sysinfo probe, sandboxed search resisting `..` & symlinks, notes save/search)
+  - `router.rs` (EN / HI Devanagari / Hinglish fast-path + pre-LLM safety blocks)
+  - `llm.rs` (loopback HTTP `llama.cpp` client with per-session bearer token, no TLS needed for `127.0.0.1`)
+  - `agent.rs` (async `Send`-safe loop, 1-attempt tool repair, approval queue, cancellation flag)
+- `.github/workflows/build.yml` — CI running Phase 0 Python tests, Rust tests, frontend build, Windows NSIS `.exe`, and Linux `.deb`.
 
-## Remaining to Pass Gate 0
-1. Real Windows PC hardware specs + secondary drive letter (`C:` only has ~10–15 GB free).
-2. Approved download & SHA-256 verification of `llama.cpp` + small `Qwen3.5` GGUF model (on secondary drive on PC).
-3. Measured real LLM numbers: model-loaded RAM, peak RAM, first-token latency, tokens/sec, and LLM tool-call accuracy on unseen paraphrased prompts.
-4. Windows-native RAM reading in `get_system_info` (currently Linux `/proc/meminfo` only).
-5. User explicit OK to advance to Phase 1 (Tauri v2 Windows app).
+## Completed Phases
+- **Phase 0 (Gate 0):** Complete — 15/15 tests passed on Linux VM (`0.746s`) & Android `CPH2359` (`0.321s`); real `llama.cpp b13866` benchmarks verified for `Qwen3.5-0.8B` (`1.13 GB` peak, `~31 tok/s`, `2/4` unseen tools) and `Qwen3.5-2B` (`2.20 GB` peak, `~15 tok/s`, `3/4` exact / `4/4` functional tools, strong Hinglish & Hindi).
 
-## Future Phases (Locked until Gate 0 Passes)
-- Phase 1: Tauri v2 Windows app (`.exe`)
-- Phase 2: Voice (push-to-talk, `whisper.cpp`, OS TTS, interrupt)
-- Phase 3: Memory, productivity, routines
-- Phase 4: Documents and data
-- Phase 5: Wake word, proactive help, screen reading
-- Phase 6: Linux and macOS
-- Phase 7: Android
-- Phase 8: iOS
-- Phase 9: Optional extensions, hardening, installers, user guide
+## Remaining to Pass Gate 1
+1. GitHub Actions CI passes on both `windows-latest` (`.exe`) and `ubuntu-24.04` (`.deb`).
+2. User downloads & tests the real Windows `.exe` on their PC (secondary drive, real idle RAM `< 150 MB` check, approval modal, STOP button).
+3. Sidecar auto-spawn/management for `llama-server` + in-app SHA-256 verified model downloader/importer (deferred cleanly or Phase 1.5 before public beta).
+4. User explicit OK to advance to **Phase 2 (Voice: push-to-talk, `whisper.cpp`, OS TTS, interrupt)**.

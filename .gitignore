@@ -17,6 +17,12 @@ bin/
 *.gguf
 *.bin
 
+# Node / Vite / Tauri
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

@@ -81,13 +81,29 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `unseen_hinglish_chat` / `unseen_hindi_chat` → coherent, natural replies
 - [x] Server-kill failure test: clean `llm_unavailable` fallback while router `calc 25 * 16` returned `ok` (`400`).
 
+## TESTED (Phase 1 — Linux VM Build & Rust Unit Tests, 2026-12-31)
+- [x] Frontend (`app/`, `npm install && npm run build`, Vite `8.4.6` + React `19.3.1` + TypeScript `5.9.3`):
+  - Zero TS errors (`tsc --noEmit`), built in **`427ms`**
+  - Bundle size: `index.html` `0.41 kB`, CSS `6.18 kB` (`1.93 kB` gzip), JS `238.39 kB` (`75.04 kB` gzip)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`, `tauri 2.13.1`, `rusqlite 0.44.0` bundled, `sysinfo 0.40.5`, `reqwest 0.13.6`):
+  - **8/8 tests passed in `0.21s`**:
+    - `config_loads_and_blocks_non_loopback`
+    - `hardware_tier_guardrail_drops_to_tier0_on_low_free_ram` (`CPH2359` `7.3/2.1 GB` → `tier_0`, `8/4.5 GB` → `tier_1`, `24/18 GB` → `tier_3`)
+    - `calculator_exact_and_safe` (exact math + rejects `__import__`, `/ 0`, huge exponents)
+    - `unit_converter_works_and_rejects_mismatch`
+    - `sandbox_blocks_traversal`
+    - `memory_fts5_hindi_english_secret_guard_and_wipe` (bundled SQLite FTS5 `unicode61`!)
+    - `permission_gate_and_audit_redaction` (incl. voice-approval block on destructive levels + `[REDACTED]`)
+    - `router_matches_all_110_multilingual_commands` (**110/110** EN / HI Devanagari / Hinglish / ambiguous / malicious!)
+
 ## NOT TESTED
+- [ ] GitHub Actions CI run (`windows-latest` NSIS `.exe` + `ubuntu-24.04` `.deb`)
+- [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
+- [ ] Auto-launching `llama-server` sidecar & in-app model downloader/USB importer with SHA-256 verification
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
-- [ ] `llama.cpp` native `tools` / JSON-schema grammar prompting
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM) and Android `CPH2359`
-- [ ] Windows `get_system_info` RAM reading (Linux `/proc/meminfo` only today)
 - [ ] Disk-full failure test and prompt-injection inside actual file/note content
 - [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)
-- [ ] Battery readout (not implemented yet in stdlib `get_system_info`)
-- [ ] Voice (`whisper.cpp`, TTS, wake word), GUI (Tauri v2), Linux/macOS/Android/iOS builds
+- [ ] Battery readout (not implemented yet)
+- [ ] Voice (`whisper.cpp`, TTS, wake word), Linux/macOS/Android/iOS real-hardware runs

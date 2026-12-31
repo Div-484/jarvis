@@ -1,0 +1,459 @@
+pub mod core;
+
+use core::agent::{format_tool_reply, run_agent_turn, AgentResponse, PendingApproval};
+use core::audit::{AuditEntry, AuditLogger};
+use core::config::{AppConfig, ModelTier};
+use core::hardware::{probe_hardware, HardwareInfo};
+use core::llm::{generate_session_token, LocalLlmClient};
+use core::memory::MemoryStore;
+use core::tools::execute_tool;
+
+use serde::Serialize;
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, State};
+
+pub struct AppState {
+    pub config: Mutex<AppConfig>,
+    pub memory: Mutex<MemoryStore>,
+    pub audit: AuditLogger,
+    pub llm: LocalLlmClient,
+    pub llm_token: String,
+    pub cancel_flag: Arc<AtomicBool>,
+    pub pending_approvals: Mutex<HashMap<String, PendingApproval>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootstrapInfo {
+    pub version: String,
+    pub offline_only: bool,
+    pub active_tier: String,
+    pub llm_online: bool,
+    pub llm_endpoint: String,
+    pub hardware: HardwareInfo,
+    pub model_tiers: BTreeMap<String, ModelTier>,
+    pub auto_allow: Vec<String>,
+    pub require_approval: Vec<String>,
+    pub disabled: Vec<String>,
+    pub data_dir: String,
+}
+
+#[tauri::command]
+async fn get_bootstrap(state: State<'_, AppState>) -> Result<BootstrapInfo, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let hw = probe_hardware(&cfg.data_dir, &cfg.model_tiers);
+    let llm_online = state.llm.check_health(&cfg, &state.llm_token).await;
+
+    Ok(BootstrapInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        offline_only: cfg.offline_only,
+        active_tier: cfg.active_tier.clone(),
+        llm_online,
+        llm_endpoint: cfg.llm_server.url(),
+        hardware: hw,
+        model_tiers: cfg.model_tiers.clone(),
+        auto_allow: cfg.permissions.auto_allow.clone(),
+        require_approval: cfg.permissions.require_approval.clone(),
+        disabled: cfg.permissions.disabled.clone(),
+        data_dir: cfg.data_dir.display().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn send_message(
+    text: String,
+    channel: String,
+    state: State<'_, AppState>,
+) -> Result<AgentResponse, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    {
+        let memory = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+        let _ = memory.save_chat("user", &text, &channel);
+    }
+    let res = run_agent_turn(
+        &text,
+        &channel,
+        &cfg,
+        &state.memory,
+        &state.audit,
+        &state.llm,
+        &state.llm_token,
+        &state.cancel_flag,
+    )
+    .await;
+    {
+        let memory = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+        let _ = memory.save_chat("assistant", &res.reply, &res.source);
+    }
+
+    if let Some(pending) = &res.pending_approval {
+        let mut map = state
+            .pending_approvals
+            .lock()
+            .map_err(|_| "Approval lock poisoned.")?;
+        map.insert(pending.id.clone(), pending.clone());
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn resolve_approval(
+    approval_id: String,
+    approved: bool,
+    state: State<'_, AppState>,
+) -> Result<AgentResponse, String> {
+    let pending = {
+        let mut map = state
+            .pending_approvals
+            .lock()
+            .map_err(|_| "Approval lock poisoned.")?;
+        map.remove(&approval_id)
+    }
+    .ok_or_else(|| "Approval request not found or already resolved.".to_string())?;
+
+    if !approved {
+        state.audit.log(
+            "approval_denied",
+            "denied",
+            Some(&pending.tool_name),
+            Some(&pending.permission),
+            Some("ui"),
+            json!({ "approval_id": approval_id }),
+        );
+        return Ok(AgentResponse {
+            status: "cancelled".into(),
+            reply: format!("Cancelled '{}' action.", pending.tool_name),
+            source: "ui".into(),
+            tool_name: Some(pending.tool_name),
+            tool_output: None,
+            pending_approval: None,
+            router_latency_ms: 0.0,
+            llm_latency_ms: None,
+            repair_attempts: 0,
+        });
+    }
+
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let memory = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    match execute_tool(&pending.tool_name, &pending.args, &cfg, &memory) {
+        Ok(out) => {
+            state.audit.log(
+                "approval_executed",
+                "ok",
+                Some(&pending.tool_name),
+                Some(&pending.permission),
+                Some("ui"),
+                json!({ "approval_id": approval_id }),
+            );
+            let reply = format_tool_reply(&pending.tool_name, &out);
+            let _ = memory.save_chat("assistant", &reply, "approved");
+            Ok(AgentResponse {
+                status: "ok".into(),
+                reply,
+                source: "approved".into(),
+                tool_name: Some(pending.tool_name),
+                tool_output: Some(out),
+                pending_approval: None,
+                router_latency_ms: 0.0,
+                llm_latency_ms: None,
+                repair_attempts: 0,
+            })
+        }
+        Err(err) => {
+            state.audit.log(
+                "approval_tool_failed",
+                "error",
+                Some(&pending.tool_name),
+                Some(&pending.permission),
+                Some("ui"),
+                json!({ "error": err }),
+            );
+            Ok(AgentResponse {
+                status: "error".into(),
+                reply: err,
+                source: "approved".into(),
+                tool_name: Some(pending.tool_name),
+                tool_output: None,
+                pending_approval: None,
+                router_latency_ms: 0.0,
+                llm_latency_ms: None,
+                repair_attempts: 0,
+            })
+        }
+    }
+}
+
+#[tauri::command]
+fn emergency_stop(state: State<'_, AppState>) -> Result<String, String> {
+    state.cancel_flag.store(true, Ordering::SeqCst);
+    if let Ok(mut map) = state.pending_approvals.lock() {
+        map.clear();
+    }
+    state
+        .audit
+        .log("emergency_stop", "ok", None, None, Some("ui"), json!({}));
+    Ok("All pending operations cancelled.".into())
+}
+
+#[tauri::command]
+fn set_active_tier(tier: String, state: State<'_, AppState>) -> Result<String, String> {
+    let mut cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?;
+    if !cfg.model_tiers.contains_key(&tier) {
+        return Err(format!("Unknown tier '{tier}'."));
+    }
+    cfg.active_tier = tier.clone();
+    state
+        .audit
+        .log("tier_changed", "ok", None, None, Some("ui"), json!({ "tier": tier }));
+    Ok(tier)
+}
+
+#[tauri::command]
+fn get_audit_log(limit: Option<usize>, state: State<'_, AppState>) -> Vec<AuditEntry> {
+    state.audit.recent(limit.unwrap_or(50))
+}
+
+#[tauri::command]
+fn wipe_all_data(state: State<'_, AppState>) -> Result<String, String> {
+    {
+        let memory = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+        memory.wipe_all()?;
+    }
+    if let Ok(mut map) = state.pending_approvals.lock() {
+        map.clear();
+    }
+    state.audit.wipe()?;
+    Ok("All local notes, chat history, and logs have been wiped.".into())
+}
+
+fn resolve_config_dir(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidate = res_dir.join("config");
+        if candidate.join("models.json").exists() {
+            return candidate;
+        }
+    }
+    // Dev fallback: workspace root config/
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config");
+    if dev.join("models.json").exists() {
+        return dev;
+    }
+    PathBuf::from("config")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let config_dir = resolve_config_dir(app.handle());
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("./jarvis_data"));
+
+            let mut cfg = AppConfig::load(&config_dir, &data_dir)
+                .map_err(|e| Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+
+            // Auto-select tier based on real hardware probe on startup.
+            let hw = probe_hardware(&cfg.data_dir, &cfg.model_tiers);
+            cfg.active_tier = hw.recommended_tier;
+
+            let memory = MemoryStore::open(&cfg.db_path)
+                .map_err(|e| Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+            let audit = AuditLogger::new(cfg.audit_log_path.clone());
+            let llm = LocalLlmClient::new(cfg.llm_server.timeout_seconds)
+                .map_err(|e| Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+            let llm_token = std::env::var(&cfg.llm_server.token_env_var)
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| generate_session_token().unwrap_or_default());
+
+            audit.log(
+                "app_started",
+                "ok",
+                None,
+                None,
+                Some("system"),
+                json!({
+                    "active_tier": cfg.active_tier,
+                    "ram_total_gb": hw.ram_total_gb,
+                    "ram_available_gb": hw.ram_available_gb
+                }),
+            );
+
+            app.manage(AppState {
+                config: Mutex::new(cfg),
+                memory: Mutex::new(memory),
+                audit,
+                llm,
+                llm_token,
+                cancel_flag: Arc::new(AtomicBool::new(false)),
+                pending_approvals: Mutex::new(HashMap::new()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap,
+            send_message,
+            resolve_approval,
+            emergency_stop,
+            set_active_tier,
+            get_audit_log,
+            wipe_all_data
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running JARVIS desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::core::audit::AuditLogger;
+    use super::core::config::AppConfig;
+    use super::core::hardware::recommend_tier;
+    use super::core::memory::MemoryStore;
+    use super::core::permissions::evaluate_permission;
+    use super::core::router::route_command;
+    use super::core::tools::{convert_units, safe_calculate, search_allowed_files};
+    use serde::Deserialize;
+    use serde_json::json;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("jarvis_rust_test_{}_{}", name, uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn root_config_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config")
+    }
+
+    #[test]
+    fn config_loads_and_blocks_non_loopback() {
+        let tmp = temp_dir("cfg");
+        let cfg_dir = tmp.join("cfg");
+        let data_dir = tmp.join("data");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::copy(root_config_dir().join("models.json"), cfg_dir.join("models.json")).unwrap();
+        let bad_app = fs::read_to_string(root_config_dir().join("app.json"))
+            .unwrap()
+            .replace("127.0.0.1", "0.0.0.0");
+        fs::write(cfg_dir.join("app.json"), bad_app).unwrap();
+        assert!(AppConfig::load(&cfg_dir, &data_dir).is_err());
+
+        let ok = AppConfig::load(&root_config_dir(), &data_dir).unwrap();
+        assert!(ok.offline_only);
+        assert!(ok.model_tiers.contains_key("tier_0"));
+        assert!(ok.model_tiers.contains_key("tier_1"));
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn hardware_tier_guardrail_drops_to_tier0_on_low_free_ram() {
+        let tmp = temp_dir("hw");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        // Android CPH2359 scenario: 7.3 GB total, only 2.1 GB free!
+        assert_eq!(recommend_tier(7.3, 2.1, &cfg.model_tiers), "tier_0");
+        // 8 GB laptop with 4.5 GB free -> tier_1
+        assert_eq!(recommend_tier(8.0, 4.5, &cfg.model_tiers), "tier_1");
+        // 24 GB Mac with 18 GB free -> tier_3
+        assert_eq!(recommend_tier(24.0, 18.0, &cfg.model_tiers), "tier_3");
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn calculator_exact_and_safe() {
+        assert_eq!(safe_calculate("(15 * 4) - 8").unwrap()["result"], 52);
+        assert_eq!(safe_calculate("2^10").unwrap()["result"], 1024);
+        assert_eq!(safe_calculate("sqrt(169)").unwrap()["result"], 13);
+        assert_eq!(safe_calculate("(15 / 100) * 2400").unwrap()["result"], 360);
+        assert!(safe_calculate("__import__('os').system('ls')").is_err());
+        assert!(safe_calculate("1 / 0").is_err());
+        assert!(safe_calculate("9999999999 ^ 99").is_err());
+    }
+
+    #[test]
+    fn unit_converter_works_and_rejects_mismatch() {
+        assert_eq!(convert_units(100.0, "c", "f").unwrap()["result"], 212.0);
+        assert_eq!(convert_units(1.0, "km", "m").unwrap()["result"], 1000.0);
+        assert!(convert_units(5.0, "km", "kg").is_err());
+    }
+
+    #[test]
+    fn sandbox_blocks_traversal() {
+        let tmp = temp_dir("fs");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let ws = &cfg.allowed_search_dirs[0];
+        fs::write(ws.join("budget_2026.txt"), "ok").unwrap();
+        let res = search_allowed_files(&cfg, "budget").unwrap();
+        assert_eq!(res["matches"].as_array().unwrap().len(), 1);
+        assert!(search_allowed_files(&cfg, "../secret").is_err());
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn memory_fts5_hindi_english_secret_guard_and_wipe() {
+        let tmp = temp_dir("mem");
+        let mem = MemoryStore::open(&tmp.join("jarvis.db")).unwrap();
+        let en = mem.save_note("Project meeting Friday 4pm", "work").unwrap();
+        let hi = mem.save_note("कल सुबह डॉक्टर के पास जाना है", "personal").unwrap();
+        assert_eq!(mem.search_notes("Friday", 5).unwrap().len(), 1);
+        assert_eq!(mem.search_notes("डॉक्टर", 5).unwrap()[0].note_id, hi.note_id);
+        assert!(mem.save_note("my password=secret123", "").is_err());
+        assert!(mem.save_note("card 4111 2222 3333 4444", "").is_err());
+        assert!(mem.delete_note(&en.note_id).unwrap());
+        mem.wipe_all().unwrap();
+        assert!(mem.search_notes("", 10).unwrap().is_empty());
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn permission_gate_and_audit_redaction() {
+        let tmp = temp_dir("perm");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        assert!(evaluate_permission(&cfg.permissions, "calculator", "read", "text").allowed);
+        assert!(!evaluate_permission(&cfg.permissions, "mail", "external", "text").allowed);
+        let write_d = evaluate_permission(&cfg.permissions, "notes_save", "write", "text");
+        assert!(!write_d.allowed && write_d.requires_approval);
+        let voice_d = evaluate_permission(&cfg.permissions, "wipe", "sensitive", "voice");
+        assert!(!voice_d.allowed && voice_d.requires_approval);
+
+        let audit = AuditLogger::new(tmp.join("audit.jsonl"));
+        audit.log("t", "ok", None, None, None, json!({"api_key": "xyz", "msg": "Bearer secret_tok"}));
+        let txt = fs::read_to_string(&audit.path).unwrap();
+        assert!(!txt.contains("xyz"));
+        assert!(!txt.contains("secret_tok"));
+        assert!(txt.contains("[REDACTED]"));
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[derive(Deserialize)]
+    struct TestCmd {
+        id: u32,
+        input: String,
+        expect_route: String,
+        expect_tool: Option<String>,
+    }
+
+    #[test]
+    fn router_matches_all_110_multilingual_commands() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/test_commands.json");
+        let cmds: Vec<TestCmd> = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert!(cmds.len() >= 100);
+        let mut misses = Vec::new();
+        for c in &cmds {
+            let res = route_command(&c.input);
+            if res.route_type != c.expect_route || res.tool_name != c.expect_tool {
+                misses.push(format!(
+                    "#{} {:?} -> got ({}, {:?}) expected ({}, {:?})",
+                    c.id, c.input, res.route_type, res.tool_name, c.expect_route, c.expect_tool
+                ));
+            }
+        }
+        assert!(misses.is_empty(), "Router mismatches:\n{}", misses.join("\n"));
+    }
+}

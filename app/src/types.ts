@@ -1,0 +1,85 @@
+export type OrbState = "idle" | "listening" | "thinking" | "speaking";
+
+export interface ModelTier {
+  label: string;
+  min_total_ram_gb: number;
+  model_id: string;
+  family: string;
+  file_name: string;
+  approx_download_gb: number;
+  context_length: number;
+  thinking_enabled: boolean;
+  stt_model: string;
+  tts_backend: string;
+  keep_alive_seconds: number;
+  license: string;
+  sha256: string | null;
+  download_url: string | null;
+}
+
+export interface HardwareInfo {
+  os: string;
+  os_version: string;
+  arch: string;
+  cpu_brand: string;
+  cpu_cores: number;
+  ram_total_gb: number;
+  ram_available_gb: number;
+  disk_total_gb: number;
+  disk_free_gb: number;
+  recommended_tier: string;
+}
+
+export interface BootstrapInfo {
+  version: string;
+  offline_only: boolean;
+  active_tier: string;
+  llm_online: boolean;
+  llm_endpoint: string;
+  hardware: HardwareInfo;
+  model_tiers: Record<string, ModelTier>;
+  auto_allow: string[];
+  require_approval: string[];
+  disabled: string[];
+  data_dir: string;
+}
+
+export interface PendingApproval {
+  id: string;
+  tool_name: string;
+  permission: string;
+  args: Record<string, unknown>;
+  summary: string;
+  source: string;
+  channel: string;
+}
+
+export interface AgentResponse {
+  status: string;
+  reply: string;
+  source: string;
+  tool_name: string | null;
+  tool_output: Record<string, unknown> | null;
+  pending_approval: PendingApproval | null;
+  router_latency_ms: number;
+  llm_latency_ms: number | null;
+  repair_attempts: number;
+}
+
+export interface AuditEntry {
+  ts: string;
+  event: string;
+  status: string;
+  tool_name: string | null;
+  permission: string | null;
+  source: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface ChatBubble {
+  id: string;
+  role: "user" | "assistant" | "system";
+  text: string;
+  meta?: string;
+  status?: string;
+}
