@@ -83,3 +83,27 @@ export interface ChatBubble {
   meta?: string;
   status?: string;
 }
+
+export interface ModelStatus {
+  tier_id: string;
+  model_id: string;
+  file_name: string;
+  installed: boolean;
+  path: string | null;
+  size_bytes: number;
+  expected_sha256: string | null;
+  actual_sha256: string | null;
+  integrity: "verified" | "mismatch" | "unverified" | "missing";
+  license: string;
+}
+
+export interface SidecarStatus {
+  running: boolean;
+  pid: number | null;
+  binary_found: boolean;
+  binary_path: string | null;
+  active_model: string | null;
+  endpoint: string;
+  uptime_seconds: number | null;
+  threads: number;
+}

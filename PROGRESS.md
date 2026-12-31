@@ -2,32 +2,27 @@
 
 Current phase and checklist for JARVIS development.
 
-## Active Phase: Phase 1 — Tauri v2 Desktop App (Core Built & Tested on Linux VM; CI & Real Hardware Pending)
-- **Status:** Phase 1 Tauri v2 + Rust + React/TS desktop app implemented inside `app/` and `.github/workflows/build.yml` added. Frontend builds in `427ms` (`6.18 kB` CSS, `238.39 kB` JS); Rust backend compiles cleanly and passes **8/8 tests (`0.21s`)**, including all **110/110 multilingual commands** and bundled SQLite FTS5. Pushing to GitHub triggers Windows (`.exe` NSIS) and Linux (`.deb`) cloud builds.
+## Active Phase: Phase 1.5 — Offline Model Manager & Sidecar Manager (Built & Tested on Linux VM)
+- **Status:** Phase 1 GitHub Actions CI run `52991449982` passed **3/3 jobs** (`Phase 0 Python Tests`, `Build Tauri (ubuntu-24.04)` `.deb`, `Build Tauri (windows-latest)` NSIS `.exe`). Phase 1.5 (`models.rs` SHA-256 offline disk/USB import/verify/delete + `sidecar.rs` `llama-server` start/stop/safe thread cap/exit cleanup + Models tab UI) is now implemented and passes `npm run build` (`805ms`) + **10/10 Rust tests (`0.18s`)**.
 
-## What Changed in Phase 1
-- `app/` — Vite 8 + React 19 + TypeScript strict dark HUD:
-  - Lightweight pure-CSS animated `Orb` (`idle`/`listening`/`thinking`/`speaking`, respects `prefers-reduced-motion`, ARIA live status)
-  - Big **STOP** button (`Escape` shortcut) cancelling active operations & clearing pending approvals
-  - `ApprovalModal` showing exact JSON arguments, permission level, tool name, and source before executing `write`/`execute`/`sensitive`
-  - Tabs: Chat, Models & Hardware (auto-recommended tier + SHA-256 + license view), Activity Log (redacted JSONL tail), Permissions (one-click local data wipe), Settings
-- `app/src-tauri/` — Tauri v2.13.1 + Rust core (`src/core/`):
-  - `config.rs` (reads shared `config/app.json` + `config/models.json`, enforces loopback `127.0.0.1`)
-  - `hardware.rs` (`sysinfo 0.40.5` probe; drops to `tier_0` whenever available RAM `< 3.5 GB`)
-  - `audit.rs` (JSONL append-only + secret/token redaction + wipe)
-  - `permissions.rs` (6-level fail-closed policy; blocks voice-only approval on destructive levels)
-  - `memory.rs` (bundled `rusqlite 0.44.0` + FTS5 `unicode61`, secret guard, chat history, one-click wipe)
-  - `tools.rs` (recursive-descent exact calculator, unit convert, sysinfo probe, sandboxed search resisting `..` & symlinks, notes save/search)
-  - `router.rs` (EN / HI Devanagari / Hinglish fast-path + pre-LLM safety blocks)
-  - `llm.rs` (loopback HTTP `llama.cpp` client with per-session bearer token, no TLS needed for `127.0.0.1`)
-  - `agent.rs` (async `Send`-safe loop, 1-attempt tool repair, approval queue, cancellation flag)
-- `.github/workflows/build.yml` — CI running Phase 0 Python tests, Rust tests, frontend build, Windows NSIS `.exe`, and Linux `.deb`.
+## What Changed in Phase 1.5
+- `app/src-tauri/src/core/models.rs`:
+  - Lists local model files vs `config/models.json`
+  - Computes streaming SHA-256 (`verified` / `mismatch` / `unverified` / `missing`)
+  - Offline disk/USB import with free-disk-space check (+128 MiB buffer), streaming SHA-256 check, mismatch rejection (deletes `.part` temp file), atomic rename
+  - Safe delete (confined strictly inside `<data_dir>/models/`)
+  - `llama-server` binary discovery (`<data_dir>/bin/`, `JARVIS_LLAMA_SERVER_BIN`, `PATH`)
+- `app/src-tauri/src/core/sidecar.rs`:
+  - Spawns `llama-server` strictly bound to `127.0.0.1` with session bearer token, `--ctx-size`, `--threads` (safe cap reserving 1–2 cores), `--no-webui`
+  - Cleanly kills child on `emergency_stop`, `stop_sidecar`, `RunEvent::Exit`, and `Drop`
+- `app/src/App.tsx`: upgraded **Models & Hardware** tab with Local AI Engine (`Start Engine`, `Stop`, `Verify SHA-256`) and per-tier offline GGUF import + integrity badge + delete button.
+- Interactive mobile UI preview artifact created for Android viewing (`jarvis_mobile_preview.html`).
 
 ## Completed Phases
-- **Phase 0 (Gate 0):** Complete — 15/15 tests passed on Linux VM (`0.746s`) & Android `CPH2359` (`0.321s`); real `llama.cpp b13866` benchmarks verified for `Qwen3.5-0.8B` (`1.13 GB` peak, `~31 tok/s`, `2/4` unseen tools) and `Qwen3.5-2B` (`2.20 GB` peak, `~15 tok/s`, `3/4` exact / `4/4` functional tools, strong Hinglish & Hindi).
+- **Phase 0 (Gate 0):** Complete — 15/15 tests on Linux VM & Android `CPH2359`; `Qwen3.5-0.8B` (`1.13 GB` peak, `~31 tok/s`) & `Qwen3.5-2B` (`2.20 GB` peak, `~15 tok/s`, strong Hinglish/Hindi) verified.
+- **Phase 1 (CI Green):** Complete — CI run `52991449982` built both Windows `.exe` NSIS & Linux `.deb` cleanly.
 
-## Remaining to Pass Gate 1
-1. GitHub Actions CI passes on both `windows-latest` (`.exe`) and `ubuntu-24.04` (`.deb`).
-2. User downloads & tests the real Windows `.exe` on their PC (secondary drive, real idle RAM `< 150 MB` check, approval modal, STOP button).
-3. Sidecar auto-spawn/management for `llama-server` + in-app SHA-256 verified model downloader/importer (deferred cleanly or Phase 1.5 before public beta).
-4. User explicit OK to advance to **Phase 2 (Voice: push-to-talk, `whisper.cpp`, OS TTS, interrupt)**.
+## Next Gate (Before Phase 2 Voice)
+- Verify Phase 1.5 CI run green.
+- Real Windows PC test of the `.exe` installer (SmartScreen, WebView2, idle RAM `< 150 MB`, live sidecar import/start/stop).
+- User OK to begin **Phase 2 (Voice: push-to-talk, `whisper.cpp`, OS-native TTS, interrupt)**.

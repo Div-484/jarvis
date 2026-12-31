@@ -10,13 +10,19 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  deleteLocalModel,
   emergencyStop,
   getAuditLog,
   getBootstrap,
+  getSidecarStatus,
+  importLocalModel,
   isTauriRuntime,
+  listLocalModels,
   resolveApproval,
   sendMessage,
   setActiveTier,
+  startSidecar,
+  stopSidecar,
   wipeAllData,
 } from "./api";
 import { ApprovalModal } from "./components/ApprovalModal";
@@ -25,8 +31,10 @@ import type {
   AuditEntry,
   BootstrapInfo,
   ChatBubble,
+  ModelStatus,
   OrbState,
   PendingApproval,
+  SidecarStatus,
 } from "./types";
 
 type TabId = "chat" | "models" | "audit" | "privacy" | "settings";
@@ -42,6 +50,11 @@ const QUICK_PROMPTS = [
 export default function App() {
   const [tab, setTab] = useState<TabId>("chat");
   const [info, setInfo] = useState<BootstrapInfo | null>(null);
+  const [models, setModels] = useState<Record<string, ModelStatus>>({});
+  const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
+  const [importPaths, setImportPaths] = useState<Record<string, string>>({});
+  const [modelMsg, setModelMsg] = useState<string | null>(null);
+  const [modelBusy, setModelBusy] = useState(false);
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +69,22 @@ export default function App() {
     },
   ]);
 
+  const refreshModelsAndSidecar = async (verifyHash = false) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [mList, sStat] = await Promise.all([
+        listLocalModels(verifyHash),
+        getSidecarStatus(),
+      ]);
+      const map: Record<string, ModelStatus> = {};
+      for (const m of mList) map[m.tier_id] = m;
+      setModels(map);
+      setSidecar(sStat);
+    } catch (err) {
+      setModelMsg(`Status check failed: ${String(err)}`);
+    }
+  };
+
   const refreshBootstrap = async () => {
     if (!isTauriRuntime()) {
       setRuntimeNote(
@@ -67,6 +96,7 @@ export default function App() {
       const data = await getBootstrap();
       setInfo(data);
       setRuntimeNote(null);
+      void refreshModelsAndSidecar(false);
     } catch (err) {
       setRuntimeNote(`Failed loading backend status: ${String(err)}`);
     }
@@ -87,6 +117,7 @@ export default function App() {
 
   useEffect(() => {
     if (tab === "audit") void refreshAudit();
+    if (tab === "models") void refreshModelsAndSidecar(false);
   }, [tab]);
 
   useEffect(() => {
@@ -188,6 +219,70 @@ export default function App() {
     if (!isTauriRuntime()) return;
     await setActiveTier(tierKey);
     await refreshBootstrap();
+  };
+
+  const handleStartSidecar = async () => {
+    if (!isTauriRuntime() || modelBusy) return;
+    setModelBusy(true);
+    setModelMsg(null);
+    try {
+      const st = await startSidecar();
+      setSidecar(st);
+      setModelMsg(`Started llama-server (PID ${st.pid ?? "?"}, threads=${st.threads}).`);
+      await refreshBootstrap();
+    } catch (err) {
+      setModelMsg(`Start failed: ${String(err)}`);
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  const handleStopSidecar = async () => {
+    if (!isTauriRuntime() || modelBusy) return;
+    setModelBusy(true);
+    try {
+      await stopSidecar();
+      setModelMsg("Local AI engine stopped.");
+      await refreshModelsAndSidecar(false);
+      await refreshBootstrap();
+    } catch (err) {
+      setModelMsg(`Stop failed: ${String(err)}`);
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  const handleImportModel = async (tierKey: string) => {
+    const src = (importPaths[tierKey] ?? "").trim();
+    if (!isTauriRuntime() || !src || modelBusy) return;
+    setModelBusy(true);
+    setModelMsg(`Verifying SHA-256 & importing ${tierKey}…`);
+    try {
+      const res = await importLocalModel(src, tierKey);
+      setModelMsg(`Imported ${res.file_name} (${res.integrity}).`);
+      setImportPaths((prev) => ({ ...prev, [tierKey]: "" }));
+      await refreshModelsAndSidecar(false);
+    } catch (err) {
+      setModelMsg(`Import rejected: ${String(err)}`);
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  const handleDeleteModel = async (tierKey: string) => {
+    if (!isTauriRuntime() || modelBusy) return;
+    const ok = window.confirm(`Delete installed model file for ${tierKey} from this device?`);
+    if (!ok) return;
+    setModelBusy(true);
+    try {
+      await deleteLocalModel(tierKey);
+      setModelMsg(`Deleted model for ${tierKey}.`);
+      await refreshModelsAndSidecar(false);
+    } catch (err) {
+      setModelMsg(`Delete failed: ${String(err)}`);
+    } finally {
+      setModelBusy(false);
+    }
   };
 
   const handleWipe = async () => {
@@ -358,14 +453,85 @@ export default function App() {
                 )}
               </div>
 
+              <div className="card">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <h2>Local AI Engine (llama-server)</h2>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={modelBusy || Boolean(sidecar?.running)}
+                      onClick={() => void handleStartSidecar()}
+                    >
+                      Start Engine
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={modelBusy || !sidecar?.running}
+                      onClick={() => void handleStopSidecar()}
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={modelBusy}
+                      onClick={() => void refreshModelsAndSidecar(true)}
+                    >
+                      Verify SHA-256
+                    </button>
+                  </div>
+                </div>
+                {sidecar ? (
+                  <>
+                    <div className="kv">
+                      <span className="muted">Status</span>
+                      <span className={`pill ${sidecar.running ? "ok" : "warn"}`}>
+                        {sidecar.running ? `Running (PID ${sidecar.pid ?? "?"})` : "Stopped"}
+                      </span>
+                    </div>
+                    <div className="kv">
+                      <span className="muted">Binary</span>
+                      <span className="small">
+                        {sidecar.binary_found ? sidecar.binary_path : "Not found in app data bin/"}
+                      </span>
+                    </div>
+                    <div className="kv">
+                      <span className="muted">CPU Threads (safe cap)</span>
+                      <span>{sidecar.threads}</span>
+                    </div>
+                    <div className="kv">
+                      <span className="muted">Endpoint</span>
+                      <span className="small">{sidecar.endpoint}</span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="muted small">Sidecar engine controls are active inside the desktop app.</p>
+                )}
+                {modelMsg && (
+                  <p className="small" style={{ marginTop: 10, color: "var(--accent)" }}>
+                    {modelMsg}
+                  </p>
+                )}
+              </div>
+
               <div className="grid-2">
                 {info &&
                   Object.entries(info.model_tiers).map(([key, t]) => {
                     const active = info.active_tier === key;
+                    const ms = models[key];
+                    const badgeClass =
+                      ms?.integrity === "verified"
+                        ? "ok"
+                        : ms?.integrity === "mismatch"
+                        ? "danger"
+                        : "warn";
                     return (
                       <div key={key} className="card">
                         <h3>
-                          {key} {active && <span className="pill ok">Active</span>}
+                          {key} {active && <span className="pill ok">Active</span>}{" "}
+                          {ms && <span className={`pill ${badgeClass}`}>{ms.integrity}</span>}
                         </h3>
                         <p className="small muted">{t.label}</p>
                         <div className="kv">
@@ -390,15 +556,57 @@ export default function App() {
                             {t.sha256 ? `${t.sha256.slice(0, 12)}…` : "Pending"}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className={`btn ${active ? "btn-ghost" : "btn-primary"}`}
-                          disabled={active}
-                          style={{ marginTop: 10, width: "100%" }}
-                          onClick={() => void handleTierSwitch(key)}
-                        >
-                          {active ? "Selected" : `Use ${key}`}
-                        </button>
+                        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                          <input
+                            type="text"
+                            value={importPaths[key] ?? ""}
+                            onChange={(e) =>
+                              setImportPaths((prev) => ({ ...prev, [key]: e.target.value }))
+                            }
+                            placeholder="Local GGUF path (disk/USB)…"
+                            aria-label={`Local GGUF path for ${key}`}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: "7px 9px",
+                              borderRadius: 8,
+                              border: "1px solid var(--border)",
+                              background: "var(--bg)",
+                              color: "var(--text)",
+                              fontSize: 12,
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={modelBusy || !(importPaths[key] ?? "").trim()}
+                            onClick={() => void handleImportModel(key)}
+                          >
+                            Import
+                          </button>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className={`btn ${active ? "btn-ghost" : "btn-primary"}`}
+                            disabled={active}
+                            style={{ flex: 1 }}
+                            onClick={() => void handleTierSwitch(key)}
+                          >
+                            {active ? "Selected" : `Use ${key}`}
+                          </button>
+                          {ms?.installed && (
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              disabled={modelBusy}
+                              onClick={() => void handleDeleteModel(key)}
+                              aria-label={`Delete model for ${key}`}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

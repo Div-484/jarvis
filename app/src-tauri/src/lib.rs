@@ -6,6 +6,8 @@ use core::config::{AppConfig, ModelTier};
 use core::hardware::{probe_hardware, HardwareInfo};
 use core::llm::{generate_session_token, LocalLlmClient};
 use core::memory::MemoryStore;
+use core::models::{delete_installed_model, import_model_from_disk, list_models, ModelStatus};
+use core::sidecar::{SidecarManager, SidecarStatus};
 use core::tools::execute_tool;
 
 use serde::Serialize;
@@ -14,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{Manager, State};
+use tauri::{Manager, RunEvent, State};
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -24,6 +26,7 @@ pub struct AppState {
     pub llm_token: String,
     pub cancel_flag: Arc<AtomicBool>,
     pub pending_approvals: Mutex<HashMap<String, PendingApproval>>,
+    pub sidecar: Mutex<SidecarManager>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,10 +195,25 @@ fn emergency_stop(state: State<'_, AppState>) -> Result<String, String> {
     if let Ok(mut map) = state.pending_approvals.lock() {
         map.clear();
     }
-    state
-        .audit
-        .log("emergency_stop", "ok", None, None, Some("ui"), json!({}));
-    Ok("All pending operations cancelled.".into())
+    let stopped = state
+        .sidecar
+        .lock()
+        .ok()
+        .and_then(|mut s| s.stop().ok())
+        .unwrap_or(false);
+    state.audit.log(
+        "emergency_stop",
+        "ok",
+        None,
+        None,
+        Some("ui"),
+        json!({ "sidecar_stopped": stopped }),
+    );
+    Ok(if stopped {
+        "All pending operations cancelled and local AI engine stopped.".into()
+    } else {
+        "All pending operations cancelled.".into()
+    })
 }
 
 #[tauri::command]
@@ -209,6 +227,116 @@ fn set_active_tier(tier: String, state: State<'_, AppState>) -> Result<String, S
         .audit
         .log("tier_changed", "ok", None, None, Some("ui"), json!({ "tier": tier }));
     Ok(tier)
+}
+
+#[tauri::command]
+fn list_local_models(verify_hash: Option<bool>, state: State<'_, AppState>) -> Result<Vec<ModelStatus>, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    Ok(list_models(&cfg.data_dir, &cfg.model_tiers, verify_hash.unwrap_or(false)))
+}
+
+#[tauri::command]
+fn import_local_model(
+    source_path: String,
+    tier_id: String,
+    state: State<'_, AppState>,
+) -> Result<ModelStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let tier = cfg
+        .model_tiers
+        .get(&tier_id)
+        .ok_or_else(|| format!("Unknown tier '{tier_id}'."))?;
+    let res = import_model_from_disk(&PathBuf::from(&source_path), &cfg.data_dir, &tier_id, tier);
+    match &res {
+        Ok(status) => state.audit.log(
+            "model_imported",
+            "ok",
+            Some("import_local_model"),
+            Some("write"),
+            Some("ui"),
+            json!({ "tier_id": tier_id, "integrity": status.integrity, "size_bytes": status.size_bytes }),
+        ),
+        Err(err) => state.audit.log(
+            "model_import_failed",
+            "error",
+            Some("import_local_model"),
+            Some("write"),
+            Some("ui"),
+            json!({ "tier_id": tier_id, "error": err }),
+        ),
+    }
+    res
+}
+
+#[tauri::command]
+fn delete_local_model(tier_id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let tier = cfg
+        .model_tiers
+        .get(&tier_id)
+        .ok_or_else(|| format!("Unknown tier '{tier_id}'."))?;
+    // Stop sidecar first if it might be holding this model file open.
+    if let Ok(mut sidecar) = state.sidecar.lock() {
+        let _ = sidecar.stop();
+    }
+    let deleted = delete_installed_model(&cfg.data_dir, tier)?;
+    state.audit.log(
+        "model_deleted",
+        "ok",
+        Some("delete_local_model"),
+        Some("sensitive"),
+        Some("ui"),
+        json!({ "tier_id": tier_id, "deleted": deleted }),
+    );
+    Ok(deleted)
+}
+
+#[tauri::command]
+fn get_sidecar_status(state: State<'_, AppState>) -> Result<SidecarStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut sidecar = state.sidecar.lock().map_err(|_| "Sidecar lock poisoned.")?;
+    Ok(sidecar.status(&cfg))
+}
+
+#[tauri::command]
+fn start_sidecar(state: State<'_, AppState>) -> Result<SidecarStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut sidecar = state.sidecar.lock().map_err(|_| "Sidecar lock poisoned.")?;
+    let res = sidecar.start(&cfg, &state.llm_token, None);
+    match &res {
+        Ok(st) => state.audit.log(
+            "sidecar_started",
+            "ok",
+            Some("start_sidecar"),
+            Some("execute"),
+            Some("ui"),
+            json!({ "pid": st.pid, "model": st.active_model, "threads": st.threads }),
+        ),
+        Err(err) => state.audit.log(
+            "sidecar_start_failed",
+            "error",
+            Some("start_sidecar"),
+            Some("execute"),
+            Some("ui"),
+            json!({ "error": err }),
+        ),
+    }
+    res
+}
+
+#[tauri::command]
+fn stop_sidecar(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut sidecar = state.sidecar.lock().map_err(|_| "Sidecar lock poisoned.")?;
+    let stopped = sidecar.stop()?;
+    state.audit.log(
+        "sidecar_stopped",
+        "ok",
+        Some("stop_sidecar"),
+        Some("execute"),
+        Some("ui"),
+        json!({ "stopped": stopped }),
+    );
+    Ok(stopped)
 }
 
 #[tauri::command]
@@ -236,7 +364,6 @@ fn resolve_config_dir(app: &tauri::AppHandle) -> PathBuf {
             return candidate;
         }
     }
-    // Dev fallback: workspace root config/
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config");
     if dev.join("models.json").exists() {
         return dev;
@@ -246,7 +373,7 @@ fn resolve_config_dir(app: &tauri::AppHandle) -> PathBuf {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let config_dir = resolve_config_dir(app.handle());
             let data_dir = app
@@ -257,7 +384,6 @@ pub fn run() {
             let mut cfg = AppConfig::load(&config_dir, &data_dir)
                 .map_err(|e| Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
 
-            // Auto-select tier based on real hardware probe on startup.
             let hw = probe_hardware(&cfg.data_dir, &cfg.model_tiers);
             cfg.active_tier = hw.recommended_tier;
 
@@ -292,6 +418,7 @@ pub fn run() {
                 llm_token,
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 pending_approvals: Mutex::new(HashMap::new()),
+                sidecar: Mutex::new(SidecarManager::new()),
             });
             Ok(())
         })
@@ -301,11 +428,27 @@ pub fn run() {
             resolve_approval,
             emergency_stop,
             set_active_tier,
+            list_local_models,
+            import_local_model,
+            delete_local_model,
+            get_sidecar_status,
+            start_sidecar,
+            stop_sidecar,
             get_audit_log,
             wipe_all_data
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running JARVIS desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building JARVIS desktop application");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(state) = handle.try_state::<AppState>() {
+                if let Ok(mut sidecar) = state.sidecar.lock() {
+                    let _ = sidecar.stop();
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -455,5 +598,63 @@ mod tests {
             }
         }
         assert!(misses.is_empty(), "Router mismatches:\n{}", misses.join("\n"));
+    }
+
+    #[test]
+    fn model_import_verifies_sha256_rejects_mismatch_and_deletes_cleanly() {
+        use super::core::models::{
+            check_model_status, compute_sha256, delete_installed_model, import_model_from_disk,
+        };
+
+        let tmp = temp_dir("mdl");
+        let data_dir = tmp.join("data");
+        let src_ok = tmp.join("sample_ok.gguf");
+        let src_bad = tmp.join("sample_bad.gguf");
+        fs::write(&src_ok, b"valid-model-bytes").unwrap();
+        fs::write(&src_bad, b"corrupted-bytes").unwrap();
+        let expected_hash = compute_sha256(&src_ok).unwrap();
+
+        let cfg = AppConfig::load(&root_config_dir(), &data_dir).unwrap();
+        let mut tier = cfg.model_tiers["tier_0"].clone();
+        tier.file_name = "test_model.gguf".into();
+        tier.sha256 = Some(expected_hash);
+
+        // Mismatched hash MUST be rejected and leave zero files behind.
+        assert!(import_model_from_disk(&src_bad, &data_dir, "tier_0", &tier).is_err());
+        assert!(!check_model_status(&data_dir, "tier_0", &tier, false).installed);
+
+        // Valid hash succeeds and verifies.
+        let imported = import_model_from_disk(&src_ok, &data_dir, "tier_0", &tier).unwrap();
+        assert!(imported.installed);
+        assert_eq!(imported.integrity, "verified");
+        assert_eq!(check_model_status(&data_dir, "tier_0", &tier, true).integrity, "verified");
+
+        // Traversal filename rejected.
+        let mut bad_tier = tier.clone();
+        bad_tier.file_name = "../escape.gguf".into();
+        assert!(import_model_from_disk(&src_ok, &data_dir, "tier_0", &bad_tier).is_err());
+
+        // Delete removes cleanly.
+        assert!(delete_installed_model(&data_dir, &tier).unwrap());
+        assert!(!check_model_status(&data_dir, "tier_0", &tier, false).installed);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn sidecar_thread_capping_and_missing_model_error() {
+        use super::core::sidecar::{safe_thread_count, SidecarManager};
+
+        assert_eq!(safe_thread_count(1), 1);
+        assert_eq!(safe_thread_count(2), 1);
+        assert_eq!(safe_thread_count(4), 3);
+        assert_eq!(safe_thread_count(8), 6);
+        assert_eq!(safe_thread_count(16), 8);
+
+        let tmp = temp_dir("sc");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let mut mgr = SidecarManager::new();
+        assert!(!mgr.status(&cfg).running);
+        assert!(mgr.start(&cfg, "tok", None).is_err());
+        let _ = fs::remove_dir_all(tmp);
     }
 }

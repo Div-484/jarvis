@@ -96,10 +96,21 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
     - `permission_gate_and_audit_redaction` (incl. voice-approval block on destructive levels + `[REDACTED]`)
     - `router_matches_all_110_multilingual_commands` (**110/110** EN / HI Devanagari / Hinglish / ambiguous / malicious!)
 
+## TESTED (Phase 1 GitHub Actions CI — Run `52991449982`, 2026-12-31)
+- [x] `Phase 0 Python Tests` → **`success`**
+- [x] `Build Tauri (ubuntu-24.04)` → **`success`** (`.deb` artifact built & uploaded)
+- [x] `Build Tauri (windows-latest)` → **`success`** (NSIS `.exe` installer built & uploaded)
+- *Honest caveat:* CI build success verifies compilation and packaging, **not** runtime execution on real Windows/Linux hardware.
+
+## TESTED (Phase 1.5 — Linux VM Build & Rust Unit Tests, 2026-12-31)
+- [x] Frontend (`app/`, `npm run build`): zero TS errors, built in **`805ms`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `242.41 kB`)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`): **10/10 passed in `0.18s`** (added `model_import_verifies_sha256_rejects_mismatch_and_deletes_cleanly` and `sidecar_thread_capping_and_missing_model_error`)
+
 ## NOT TESTED
-- [ ] GitHub Actions CI run (`windows-latest` NSIS `.exe` + `ubuntu-24.04` `.deb`)
+- [ ] Phase 1.5 GitHub Actions CI run (pending push)
+- [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
-- [ ] Auto-launching `llama-server` sidecar & in-app model downloader/USB importer with SHA-256 verification
+- [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM) and Android `CPH2359`

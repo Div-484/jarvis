@@ -4,6 +4,8 @@ pub mod config;
 pub mod hardware;
 pub mod llm;
 pub mod memory;
+pub mod models;
 pub mod permissions;
 pub mod router;
+pub mod sidecar;
 pub mod tools;
