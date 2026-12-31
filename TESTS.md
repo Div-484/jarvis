@@ -34,6 +34,12 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 ## TESTED (Android `CPH2359` — Termux Python `3.14.11`, SQLite `3.55.0`, 2026-12-31)
 - [x] `python tests/run_tests.py`: **15/15 passed (`OK`) in `0.247s`** (earlier run `0.321s`; `[ROUTER BENCHMARK]` line scrolled above pasted output)
 - [x] Interactive CLI (`python -m jarvis_cli.cli`): launched cleanly (`Offline-only: True`), `"hi"` returned clean `[llm_unavailable|llm|0.084ms]` fallback without crash, `"exit"` exited cleanly. *(Note: CLI currently reads static `active_tier: tier_1` from `app.json` instead of auto-selecting `tier_0` on `2.1 GiB` free RAM like Rust `hardware.rs` does.)*
+- [x] **Real offline local AI (`llama-cpp` + `Qwen3.5-0.8B-Q4_K_M.gguf`, `507.8 MiB`, SHA-256 verified):**
+  - Hit & resolved real Termux linker mismatch (`_ZNSt6__ndk113__hash_memory` missing) via `pkg upgrade -y libc++`.
+  - `llama-server` ran on `127.0.0.1:8080` (`-c 2048 -t 4`, bearer token) and answered via `python -m jarvis_cli --tier tier_0`:
+    - `"hi"` → `[ok|llm|0.076ms]` `"Hello! How can I assist you today?"` *(latency printed is router latency; LLM TTFT/tok/s not yet logged on phone)*
+    - `"what cab you di !?"` → `[ok|llm|0.155ms]` accurate self-description despite typos
+    - `"can you find place to enjoy in ahembadab"` → `[ok|llm|0.194ms]` honest `"I don't know."` *(shows `0.8B` obeys anti-hallucination prompt, and has limited world knowledge)*
 
 ## TESTED (Linux VM CPU — `llama.cpp b13866` + `Qwen3.5-0.8B-Q4_K_M.gguf`, 2026-12-31)
 - [x] Artifact download & integrity:
@@ -114,7 +120,8 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
-- [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM) and Android `CPH2359`
+- [ ] Android `CPH2359` live `llama-server` peak RAM & TTFT/tok/s numbers (chat verified, memory/speed not yet logged)
+- [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM)
 - [ ] Disk-full failure test and prompt-injection inside actual file/note content
 - [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)
 - [ ] Battery readout (not implemented yet)

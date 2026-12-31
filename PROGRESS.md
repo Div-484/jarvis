@@ -19,10 +19,9 @@ Current phase and checklist for JARVIS development.
 - Interactive mobile UI preview artifact created for Android viewing (`jarvis_mobile_preview.html`).
 
 ## Completed Phases
-- **Phase 0 (Gate 0):** Complete — 15/15 tests on Linux VM & Android `CPH2359`; `Qwen3.5-0.8B` (`1.13 GB` peak, `~31 tok/s`) & `Qwen3.5-2B` (`2.20 GB` peak, `~15 tok/s`, strong Hinglish/Hindi) verified.
-- **Phase 1 (CI Green):** Complete — CI run `52991449982` built both Windows `.exe` NSIS & Linux `.deb` cleanly.
+- **Phase 0 (Gate 0):** Complete — 15/15 tests on Linux VM & Android `CPH2359` (`0.247s`); **live offline `Qwen3.5-0.8B-Q4_K_M` verified running on Android `CPH2359` (`llama-cpp` + `pkg upgrade libc++`)**; `0.8B` (`1.13 GB` peak, `~31 tok/s`) & `2B` (`2.20 GB` peak, `~15 tok/s`, strong Hinglish/Hindi) benchmarked on Linux VM CPU.
+- **Phase 1 & 1.5 (CI Green):** Complete — CI runs `52991449982` & `52994325715` built both Windows `.exe` NSIS & Linux `.deb` cleanly; `10/10` Rust tests passed (`0.18s`).
 
-## Next Gate (Before Phase 2 Voice)
-- Verify Phase 1.5 CI run green.
-- Real Windows PC test of the `.exe` installer (SmartScreen, WebView2, idle RAM `< 150 MB`, live sidecar import/start/stop).
-- User OK to begin **Phase 2 (Voice: push-to-talk, `whisper.cpp`, OS-native TTS, interrupt)**.
+## Next Gate (Phase 2 — Voice)
+- User OK to begin **Phase 2 (Voice: push-to-talk `Ctrl+Alt+J`, `whisper.cpp` STT adapter, OS-native TTS, interrupt, mic-missing fallback, Orb `listening`/`speaking` sync)**.
+- Real Windows PC test of the `.exe` installer pending PC access (SmartScreen, WebView2, idle RAM `< 150 MB`, live sidecar import/start/stop).
