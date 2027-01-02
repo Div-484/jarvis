@@ -62,6 +62,8 @@ export async function getVoiceStatus(): Promise<VoiceStatus> {
 export async function setVoiceSettings(opts: {
   muted?: boolean;
   ttsEnabled?: boolean;
+  vadEnabled?: boolean;
+  language?: string;
   echoSuppression?: boolean;
   pushToTalkShortcut?: string;
   selectedMic?: string;
@@ -87,6 +89,10 @@ export async function interruptVoice(): Promise<boolean> {
 
 export async function transcribeAudioFile(wavPath: string): Promise<string> {
   return invoke<string>("transcribe_audio_file", { wavPath });
+}
+
+export async function transcribeAudioBytes(wavBytes: Uint8Array): Promise<string> {
+  return invoke<string>("transcribe_audio_bytes", { wavBytes: Array.from(wavBytes) });
 }
 
 export async function getAuditLog(limit = 60): Promise<AuditEntry[]> {

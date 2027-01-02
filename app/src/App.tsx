@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   Cpu,
@@ -33,9 +33,11 @@ import {
   speakText,
   startSidecar,
   stopSidecar,
+  transcribeAudioBytes,
   transcribeAudioFile,
   wipeAllData,
 } from "./api";
+import { MicRecorder } from "./audio/micRecorder";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { Orb } from "./components/Orb";
 import type {
@@ -81,6 +83,8 @@ export default function App() {
   const [models, setModels] = useState<Record<string, ModelStatus>>({});
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
   const [voice, setVoice] = useState<VoiceStatus | null>(null);
+  const [micLevel, setMicLevel] = useState(0);
+  const recorderRef = useRef<MicRecorder | null>(null);
   const [shortcutDraft, setShortcutDraft] = useState("Ctrl+Alt+J");
   const [wavPath, setWavPath] = useState("");
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
@@ -160,6 +164,9 @@ export default function App() {
 
   useEffect(() => {
     void refreshBootstrap();
+    return () => {
+      recorderRef.current?.cancel();
+    };
   }, []);
 
   useEffect(() => {
@@ -251,24 +258,71 @@ export default function App() {
     }
   };
 
+  const finishRecordedClip = async (wavBytes: Uint8Array, durationMs: number) => {
+    setMicLevel(0);
+    setOrbState("thinking");
+    setVoiceMsg(`Captured ${(durationMs / 1000).toFixed(1)}s clip — transcribing locally via whisper.cpp…`);
+    try {
+      const st = await endVoiceListen();
+      setVoice(st);
+      const transcript = await transcribeAudioBytes(wavBytes);
+      setInput(transcript);
+      setInputChannel("voice");
+      setTab("chat");
+      setVoiceMsg("Voice transcript ready in chat input — review before sending.");
+      setOrbState("idle");
+    } catch (err) {
+      setVoiceMsg(`Voice STT failed: ${String(err)}`);
+      setOrbState("idle");
+      void refreshVoice();
+    }
+  };
+
   const handleTogglePtt = async () => {
     if (!isTauriRuntime()) {
       setVoiceMsg("Push-to-talk backend runs inside the packaged desktop app.");
       return;
     }
-    try {
-      if (voice?.listening) {
+    if (recorderRef.current?.isRecording || voice?.listening) {
+      const clip = recorderRef.current?.stop() ?? null;
+      if (clip) {
+        await finishRecordedClip(clip.wavBytes, clip.durationMs);
+      } else {
+        setMicLevel(0);
         const st = await endVoiceListen();
         setVoice(st);
         setOrbState("idle");
-        setVoiceMsg("Stopped listening. Review or send transcript above.");
-      } else {
-        const st = await beginVoiceListen();
-        setVoice(st);
-        setOrbState("listening");
-        setVoiceMsg(`Listening (${st.push_to_talk_shortcut})… Live mic capture requires OS audio backend (Phase 2.1).`);
+        setVoiceMsg("No audio captured.");
       }
+      return;
+    }
+    try {
+      const st = await beginVoiceListen();
+      setVoice(st);
+      setOrbState("listening");
+      if (!recorderRef.current) {
+        recorderRef.current = new MicRecorder();
+      }
+      await recorderRef.current.start({
+        vadEnabled: st.vad_enabled,
+        onLevel: (lvl) => setMicLevel(lvl),
+        onAutoStop: (wavBytes, durationMs) => {
+          void finishRecordedClip(wavBytes, durationMs);
+        },
+      });
+      setVoiceMsg(
+        `Listening (${st.push_to_talk_shortcut})… ${
+          st.vad_enabled ? "Auto-stop on silence is ON." : "Press Stop Mic when done."
+        }`
+      );
     } catch (err) {
+      recorderRef.current?.cancel();
+      setMicLevel(0);
+      try {
+        setVoice(await endVoiceListen());
+      } catch {
+        /* ignore cleanup error */
+      }
       setVoiceMsg(String(err));
       setOrbState("idle");
     }
@@ -277,10 +331,36 @@ export default function App() {
   const handleToggleMute = async () => {
     if (!isTauriRuntime()) return;
     try {
+      if (!voice?.muted) {
+        recorderRef.current?.cancel();
+        setMicLevel(0);
+      }
       const st = await setVoiceSettings({ muted: !voice?.muted });
       setVoice(st);
       if (st.muted) setOrbState("idle");
       setVoiceMsg(st.muted ? "Microphone muted." : "Microphone unmuted.");
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleToggleVad = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ vadEnabled: !voice?.vad_enabled });
+      setVoice(st);
+      setVoiceMsg(st.vad_enabled ? "Silence auto-stop (VAD) enabled." : "Silence auto-stop (VAD) disabled.");
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleSelectLanguage = async (lang: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ language: lang });
+      setVoice(st);
+      setVoiceMsg(`STT language set to ${st.language}.`);
     } catch (err) {
       setVoiceMsg(String(err));
     }
@@ -366,6 +446,8 @@ export default function App() {
   };
 
   const handleStop = async () => {
+    recorderRef.current?.cancel();
+    setMicLevel(0);
     setPending(null);
     setBusy(false);
     setOrbState("idle");
@@ -852,7 +934,7 @@ export default function App() {
           {tab === "settings" && (
             <>
               <div className="card">
-                <h2>Voice Engine (Phase 2)</h2>
+                <h2>Voice Engine (Phase 2.1)</h2>
                 <div className="kv">
                   <span className="muted">Push-to-Talk Shortcut</span>
                   <div style={{ display: "flex", gap: 6 }}>
@@ -873,6 +955,37 @@ export default function App() {
                     />
                     <button type="button" className="btn btn-ghost" onClick={() => void handleSaveShortcut()}>
                       Save
+                    </button>
+                  </div>
+                </div>
+                <div className="kv">
+                  <span className="muted">STT Language</span>
+                  <select
+                    value={voice?.language ?? "auto"}
+                    onChange={(e) => void handleSelectLanguage(e.target.value)}
+                    aria-label="STT language"
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border)",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      fontSize: 12,
+                    }}
+                  >
+                    <option value="auto">Auto (English / Hindi / Hinglish)</option>
+                    <option value="en">English (en)</option>
+                    <option value="hi">Hindi (hi)</option>
+                  </select>
+                </div>
+                <div className="kv">
+                  <span className="muted">Silence Auto-Stop (VAD)</span>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span className={`pill ${voice?.vad_enabled !== false ? "ok" : "warn"}`}>
+                      {voice?.vad_enabled !== false ? "ON (1.2s silence)" : "OFF (manual stop)"}
+                    </span>
+                    <button type="button" className="btn btn-ghost" onClick={() => void handleToggleVad()}>
+                      {voice?.vad_enabled !== false ? "Disable" : "Enable"}
                     </button>
                   </div>
                 </div>
@@ -957,7 +1070,7 @@ export default function App() {
                   </button>
                 </div>
                 <p className="small muted" style={{ marginTop: 8 }}>
-                  Shortcut works while the JARVIS window is focused. Voice transcripts are placed into the chat input for review and can never approve destructive actions by voice alone.
+                  Recorded clips stay in memory, use ephemeral 16 kHz mono WAV files deleted immediately after whisper.cpp finishes, and never auto-execute destructive actions. Shortcut works while the window is focused.
                 </p>
                 {voiceMsg && (
                   <p className="small" style={{ marginTop: 6, color: "var(--accent)" }}>
@@ -991,6 +1104,27 @@ export default function App() {
 
         {tab === "chat" && (
           <>
+            {voice?.listening && (
+              <div style={{ padding: "6px 20px 0" }} aria-label="Microphone input level">
+                <div
+                  style={{
+                    height: 4,
+                    borderRadius: 4,
+                    background: "var(--border)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      height: "100%",
+                      width: `${Math.max(4, Math.round(micLevel * 100))}%`,
+                      background: "var(--accent)",
+                      transition: "width 80ms linear",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {voiceMsg && (
               <div style={{ padding: "4px 20px 0", fontSize: 12, color: "var(--accent)" }}>
                 {voiceMsg}

@@ -118,6 +118,8 @@ export interface VoiceStatus {
   muted: boolean;
   listening: boolean;
   speaking: boolean;
+  vad_enabled: boolean;
+  language: string;
   echo_suppression: boolean;
   echo_guard_active: boolean;
   push_to_talk_shortcut: string;

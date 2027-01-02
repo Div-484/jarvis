@@ -16,11 +16,147 @@ pub struct AudioDevice {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct WavInfo {
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub bits_per_sample: u16,
+    pub data_bytes: usize,
+}
+
+/// Validates a minimal standard PCM RIFF/WAVE payload before writing or passing to whisper.cpp.
+pub fn validate_wav_bytes(bytes: &[u8]) -> Result<WavInfo, String> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_WAV_BYTES {
+        return Err("Audio clip must be between 1 byte and 32 MiB.".into());
+    }
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("Invalid WAV header (expected RIFF/WAVE).".into());
+    }
+    let mut pos = 12usize;
+    let mut fmt: Option<(u16, u16, u32, u16)> = None;
+    let mut data_bytes: Option<usize> = None;
+
+    while pos + 8 <= bytes.len() {
+        let chunk_id = &bytes[pos..pos + 4];
+        let chunk_size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
+        let payload_start = pos + 8;
+        let payload_end = payload_start.saturating_add(chunk_size);
+        if payload_end > bytes.len() {
+            return Err("Truncated WAV chunk.".into());
+        }
+        if chunk_id == b"fmt " && chunk_size >= 16 {
+            let audio_format = u16::from_le_bytes([bytes[payload_start], bytes[payload_start + 1]]);
+            let channels = u16::from_le_bytes([bytes[payload_start + 2], bytes[payload_start + 3]]);
+            let sample_rate = u32::from_le_bytes([
+                bytes[payload_start + 4],
+                bytes[payload_start + 5],
+                bytes[payload_start + 6],
+                bytes[payload_start + 7],
+            ]);
+            let bits_per_sample =
+                u16::from_le_bytes([bytes[payload_start + 14], bytes[payload_start + 15]]);
+            fmt = Some((audio_format, channels, sample_rate, bits_per_sample));
+        } else if chunk_id == b"data" {
+            data_bytes = Some(chunk_size);
+            break;
+        }
+        // Chunks are word-aligned (padded to even byte boundary).
+        pos = payload_end + (chunk_size % 2);
+    }
+
+    let (audio_format, channels, sample_rate, bits_per_sample) =
+        fmt.ok_or_else(|| "WAV missing fmt chunk.".to_string())?;
+    let data_len = data_bytes.ok_or_else(|| "WAV missing data chunk.".to_string())?;
+    if audio_format != 1 {
+        return Err("Only uncompressed PCM WAV (format 1) is supported.".into());
+    }
+    if channels != 1 && channels != 2 {
+        return Err(format!("Unsupported channel count {channels} (expected 1 or 2)."));
+    }
+    if !(8_000..=48_000).contains(&sample_rate) {
+        return Err(format!("Unsupported sample rate {sample_rate} Hz."));
+    }
+    if bits_per_sample != 16 {
+        return Err(format!("Unsupported bit depth {bits_per_sample} (expected 16-bit PCM)."));
+    }
+    if data_len == 0 {
+        return Err("Recorded audio clip contains no samples.".into());
+    }
+    Ok(WavInfo {
+        channels,
+        sample_rate,
+        bits_per_sample,
+        data_bytes: data_len,
+    })
+}
+
+/// Validates and normalizes STT language code for whisper.cpp (`auto`, `en`, `hi`).
+pub fn validate_stt_language(raw: &str) -> Result<String, String> {
+    let lower = raw.trim().to_lowercase();
+    match lower.as_str() {
+        "" | "auto" => Ok("auto".into()),
+        "en" | "english" => Ok("en".into()),
+        "hi" | "hindi" => Ok("hi".into()),
+        "hinglish" | "en-hi" => Ok("auto".into()),
+        _ => Err(format!("Unsupported STT language '{raw}'. Use auto, en, hi, or hinglish.")),
+    }
+}
+
+/// Ephemeral temp WAV file that is guaranteed deleted when dropped (zero voice audio left on disk).
+pub struct TempWavGuard {
+    path: PathBuf,
+}
+
+impl TempWavGuard {
+    pub fn write(data_dir: &Path, wav_bytes: &[u8]) -> Result<Self, String> {
+        let tmp_dir = data_dir.join("tmp");
+        std::fs::create_dir_all(&tmp_dir)
+            .map_err(|e| format!("Failed creating temp voice dir: {e}"))?;
+        let path = tmp_dir.join(format!("jarvis_ptt_{}.wav", uuid::Uuid::new_v4().simple()));
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .map_err(|e| format!("Failed creating temp WAV: {e}"))?;
+            file.write_all(wav_bytes)
+                .map_err(|e| format!("Failed writing temp WAV: {e}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&path, wav_bytes)
+                .map_err(|e| format!("Failed writing temp WAV: {e}"))?;
+        }
+        Ok(Self { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempWavGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct VoiceStatus {
     pub enabled: bool,
     pub muted: bool,
     pub listening: bool,
     pub speaking: bool,
+    pub vad_enabled: bool,
+    pub language: String,
     pub echo_suppression: bool,
     pub echo_guard_active: bool,
     pub push_to_talk_shortcut: String,
@@ -158,6 +294,7 @@ pub fn find_stt_model(data_dir: &Path, stt_model_name: &str) -> Option<PathBuf> 
     let base = stt_model_name.trim_start_matches("whisper-");
     let candidates = [
         format!("{stt_model_name}.bin"),
+        format!("ggml-{base}-q5_0.bin"),
         format!("ggml-{base}.bin"),
         format!("{stt_model_name}.gguf"),
     ];
@@ -218,6 +355,8 @@ pub fn list_input_devices() -> Vec<AudioDevice> {
 pub struct VoiceManager {
     pub muted: bool,
     pub listening: bool,
+    pub vad_enabled: bool,
+    pub language: String,
     pub echo_suppression: bool,
     pub tts_enabled: bool,
     pub ptt_shortcut: String,
@@ -228,9 +367,12 @@ pub struct VoiceManager {
 
 impl VoiceManager {
     pub fn from_config(cfg: &VoiceConfig) -> Self {
+        let lang = validate_stt_language(&cfg.language).unwrap_or_else(|_| "auto".into());
         Self {
             muted: false,
             listening: false,
+            vad_enabled: cfg.vad_enabled,
+            language: lang,
             echo_suppression: cfg.echo_suppression,
             tts_enabled: cfg.tts_enabled,
             ptt_shortcut: cfg.push_to_talk_shortcut.clone(),
@@ -297,6 +439,12 @@ impl VoiceManager {
         Ok(valid)
     }
 
+    pub fn update_language(&mut self, raw: &str) -> Result<String, String> {
+        let valid = validate_stt_language(raw)?;
+        self.language = valid.clone();
+        Ok(valid)
+    }
+
     pub fn speak(&mut self, text: &str) -> Result<String, String> {
         if !self.tts_enabled {
             return Ok("TTS disabled in settings.".into());
@@ -345,6 +493,25 @@ impl VoiceManager {
                 Err(msg)
             }
         }
+    }
+
+    pub fn transcribe_wav_bytes(
+        &mut self,
+        cfg: &AppConfig,
+        wav_bytes: &[u8],
+        override_whisper_bin: Option<&Path>,
+    ) -> Result<String, String> {
+        self.end_listening();
+        if self.muted {
+            return Err("Microphone is muted.".into());
+        }
+        if self.echo_suppression && self.is_speaking() {
+            return Err("Echo guard active while JARVIS is speaking.".into());
+        }
+        let _info = validate_wav_bytes(wav_bytes)?;
+        let guard = TempWavGuard::write(&cfg.data_dir, wav_bytes)?;
+        // TempWavGuard deletes the recorded clip immediately upon returning or panicking.
+        self.transcribe_wav(cfg, guard.path(), override_whisper_bin)
     }
 
     pub fn transcribe_wav(
@@ -398,10 +565,10 @@ impl VoiceManager {
                 .unwrap_or(2),
         );
 
-        let lang = if cfg.voice.language.is_empty() {
+        let lang = if self.language.is_empty() {
             "auto"
         } else {
-            cfg.voice.language.as_str()
+            self.language.as_str()
         };
 
         let out = Command::new(&whisper_bin)
@@ -444,6 +611,8 @@ impl VoiceManager {
             muted: self.muted,
             listening: self.listening,
             speaking,
+            vad_enabled: self.vad_enabled,
+            language: self.language.clone(),
             echo_suppression: self.echo_suppression,
             echo_guard_active: self.echo_suppression && speaking,
             push_to_talk_shortcut: self.ptt_shortcut.clone(),

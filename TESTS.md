@@ -114,17 +114,25 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **10/10 passed in `0.18s`** (added `model_import_verifies_sha256_rejects_mismatch_and_deletes_cleanly` and `sidecar_thread_capping_and_missing_model_error`)
 - [x] GitHub Actions CI run `52994325715` (`2a3d91a`): **`success`** (Phase 0 Python + Windows NSIS `.exe` + Linux `.deb`)
 
-## TESTED (Phase 2 — Linux VM Build & Rust Unit Tests, 2027-01-02)
+## TESTED (Phase 2 — Linux VM Build, Rust Unit Tests & CI, 2027-01-02)
 - [x] Frontend (`app/`, `npm run build` = `tsc --noEmit && vite build`): zero TS errors, built in **`1.12s`** (`index.html` `0.41 kB`, CSS `6.18 kB` / `1.93 kB` gzip, JS `250.76 kB` / `78.04 kB` gzip)
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **12/12 passed in `0.23s`** (added `voice_shortcut_validation_and_tts_safety` and `voice_mute_state_and_missing_stt_fail_cleanly`)
   - Verified zero warnings/errors during compile of `jarvis-desktop v0.1.0` (`voice.rs`, `config.rs`, `lib.rs`)
+- [x] GitHub Actions CI run `53270071660` (`758fd49`): **`success`** (**3/3 jobs**: `Phase 0 Python Tests`, `Build Tauri (windows-latest)` NSIS `.exe`, `Build Tauri (ubuntu-24.04)` `.deb`)
+
+## TESTED (Phase 2.1 — Linux VM Build & Unit Tests, 2027-01-02)
+- [x] Phase 0 Python regression (`python3 tests/run_tests.py` after adding `stt_models` to `config/models.json`): **15/15 passed in `0.737s`**, `110/110 (100.0%)`, `malicious_missed=0`, `p50=0.009ms`, `p95=0.023ms`, `max=0.186ms`, peak RSS `21.68 MB`
+- [x] Frontend (`app/`, `npm run build`): zero TS errors, built in **`1.40s`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `257.62 kB` / `80.26 kB` gzip)
+- [x] Pure DSP/WAV helpers (`app/src/audio/micRecorder.ts`, Node 22): `computeRms`, `downsampleTo16kHz` (`48k→16k`), and `encodeMono16BitWav` RIFF/WAVE header checks passed (`micRecorder pure DSP tests PASSED`)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`): **14/14 passed in `0.23s`** (added `voice_wav_validation_and_ephemeral_cleanup` verifying `TempWavGuard` deletes temp `.wav` immediately on drop/error, and `voice_language_normalization_and_vad_setting` incl. `q5_0` STT model lookup)
 
 ## NOT TESTED
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
-- [ ] Live microphone PCM recording, VAD, and global OS-wide push-to-talk hotkey (Phase 2 currently supports window-focused shortcut + local `.wav` STT adapter)
+- [ ] Live microphone `getUserMedia` capture & RMS VAD auto-stop inside packaged WebView2/WebKitGTK on real hardware
+- [ ] Global OS-wide push-to-talk hotkey when app window is unfocused/minimized (window-focused shortcut implemented; OS plugin deferred)
 - [ ] Real OS-native TTS audio playback (`windows-sapi` PowerShell, macOS `say`, Linux `espeak-ng`/`spd-say`) and echo-guard interruption on hardware
-- [ ] Real `whisper.cpp` (`whisper-cli`) WAV transcription accuracy on quiet/noisy room English, Hindi, and Hinglish clips
+- [ ] Real `whisper.cpp` (`whisper-cli` `b5907`) download/execution and quiet/noisy room English, Hindi, and Hinglish transcription accuracy
 - [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
@@ -134,4 +142,5 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)
 - [ ] Battery readout (not implemented yet)
 - [ ] Wake word (`sherpa-onnx` / `openWakeWord` licenses & accuracy), Linux/macOS/Android/iOS real-hardware runs
+
 

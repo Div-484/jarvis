@@ -357,6 +357,8 @@ fn get_voice_status(state: State<'_, AppState>) -> Result<VoiceStatus, String> {
 fn set_voice_settings(
     muted: Option<bool>,
     tts_enabled: Option<bool>,
+    vad_enabled: Option<bool>,
+    language: Option<String>,
     echo_suppression: Option<bool>,
     push_to_talk_shortcut: Option<String>,
     selected_mic: Option<String>,
@@ -373,6 +375,14 @@ fn set_voice_settings(
         if !t {
             let _ = voice.interrupt();
         }
+    }
+    if let Some(v) = vad_enabled {
+        voice.vad_enabled = v;
+        cfg.voice.vad_enabled = v;
+    }
+    if let Some(lang) = language {
+        let valid = voice.update_language(&lang)?;
+        cfg.voice.language = valid;
     }
     if let Some(e) = echo_suppression {
         voice.echo_suppression = e;
@@ -395,7 +405,13 @@ fn set_voice_settings(
         Some("set_voice_settings"),
         Some("write"),
         Some("ui"),
-        json!({ "muted": st.muted, "tts_enabled": st.tts_enabled, "shortcut": st.push_to_talk_shortcut }),
+        json!({
+            "muted": st.muted,
+            "tts_enabled": st.tts_enabled,
+            "vad_enabled": st.vad_enabled,
+            "language": st.language,
+            "shortcut": st.push_to_talk_shortcut
+        }),
     );
     Ok(st)
 }
@@ -459,6 +475,24 @@ fn transcribe_audio_file(wav_path: String, state: State<'_, AppState>) -> Result
         Some("read"),
         Some("voice"),
         json!({ "ok": res.is_ok() }),
+    );
+    res
+}
+
+#[tauri::command]
+fn transcribe_audio_bytes(wav_bytes: Vec<u8>, state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    let byte_len = wav_bytes.len();
+    // Ephemeral WAV is deleted immediately upon returning; transcript is returned for review ONLY.
+    let res = voice.transcribe_wav_bytes(&cfg, &wav_bytes, None);
+    state.audit.log(
+        "voice_transcribe_mic",
+        if res.is_ok() { "ok" } else { "error" },
+        Some("transcribe_audio_bytes"),
+        Some("read"),
+        Some("voice"),
+        json!({ "ok": res.is_ok(), "bytes": byte_len }),
     );
     res
 }
@@ -567,6 +601,7 @@ pub fn run() {
             speak_text,
             interrupt_voice,
             transcribe_audio_file,
+            transcribe_audio_bytes,
             get_audit_log,
             wipe_all_data
         ])
@@ -856,6 +891,100 @@ mod tests {
         fs::write(&wav_file, b"RIFF0000WAVE").unwrap();
         let err = vm.transcribe_wav(&cfg, &wav_file, Some(&tmp.join("no_whisper"))).unwrap_err();
         assert!(err.contains("not found"));
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    fn build_test_pcm_wav(sample_rate: u32, channels: u16, bits: u16, samples: usize) -> Vec<u8> {
+        let block_align = channels * (bits / 8);
+        let byte_rate = sample_rate * block_align as u32;
+        let data_len = (samples * block_align as usize) as u32;
+        let mut out = Vec::with_capacity(44 + data_len as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(b"fmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&channels.to_le_bytes());
+        out.extend_from_slice(&sample_rate.to_le_bytes());
+        out.extend_from_slice(&byte_rate.to_le_bytes());
+        out.extend_from_slice(&block_align.to_le_bytes());
+        out.extend_from_slice(&bits.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.resize(44 + data_len as usize, 0);
+        out
+    }
+
+    #[test]
+    fn voice_wav_validation_and_ephemeral_cleanup() {
+        use super::core::voice::{validate_wav_bytes, TempWavGuard, VoiceManager};
+
+        // Valid 16 kHz mono 16-bit PCM WAV passes.
+        let valid = build_test_pcm_wav(16_000, 1, 16, 160);
+        let info = validate_wav_bytes(&valid).unwrap();
+        assert_eq!(info.sample_rate, 16_000);
+        assert_eq!(info.channels, 1);
+        assert_eq!(info.bits_per_sample, 16);
+        assert_eq!(info.data_bytes, 320);
+
+        // Corrupt, empty, wrong sample rate, and wrong bit depth fail cleanly.
+        assert!(validate_wav_bytes(&[]).is_err());
+        assert!(validate_wav_bytes(b"not a wav file at all").is_err());
+        assert!(validate_wav_bytes(&build_test_pcm_wav(4_000, 1, 16, 16)).is_err());
+        assert!(validate_wav_bytes(&build_test_pcm_wav(16_000, 1, 8, 16)).is_err());
+        assert!(validate_wav_bytes(&build_test_pcm_wav(16_000, 1, 16, 0)).is_err());
+
+        // TempWavGuard writes file and deletes it immediately on drop.
+        let tmp = temp_dir("wavguard");
+        let saved_path;
+        {
+            let guard = TempWavGuard::write(&tmp, &valid).unwrap();
+            saved_path = guard.path().to_path_buf();
+            assert!(saved_path.is_file());
+        }
+        assert!(!saved_path.exists());
+
+        // transcribe_wav_bytes deletes temp file even when whisper-cli is missing.
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let mut vm = VoiceManager::from_config(&cfg.voice);
+        let err = vm
+            .transcribe_wav_bytes(&cfg, &valid, Some(&tmp.join("missing_whisper")))
+            .unwrap_err();
+        assert!(err.contains("not found"));
+        let tmp_entries = fs::read_dir(tmp.join("tmp"))
+            .map(|it| it.count())
+            .unwrap_or(0);
+        assert_eq!(tmp_entries, 0);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn voice_language_normalization_and_vad_setting() {
+        use super::core::voice::{find_stt_model, validate_stt_language, VoiceManager};
+
+        assert_eq!(validate_stt_language("auto").unwrap(), "auto");
+        assert_eq!(validate_stt_language("EN").unwrap(), "en");
+        assert_eq!(validate_stt_language("hindi").unwrap(), "hi");
+        assert_eq!(validate_stt_language("hinglish").unwrap(), "auto");
+        assert!(validate_stt_language("en; rm -rf /").is_err());
+
+        let tmp = temp_dir("vlang");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let mut vm = VoiceManager::from_config(&cfg.voice);
+        assert!(vm.vad_enabled);
+        assert_eq!(vm.update_language("hi").unwrap(), "hi");
+        assert!(vm.update_language("bad-lang").is_err());
+        assert_eq!(vm.language, "hi");
+
+        // Verify q5_0 quantized turbo model discovery works.
+        let mdir = tmp.join("models");
+        fs::create_dir_all(&mdir).unwrap();
+        let q5 = mdir.join("ggml-large-v3-turbo-q5_0.bin");
+        fs::write(&q5, b"stub").unwrap();
+        assert_eq!(find_stt_model(&tmp, "whisper-large-v3-turbo").unwrap(), q5);
 
         let _ = fs::remove_dir_all(tmp);
     }

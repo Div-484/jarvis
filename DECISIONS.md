@@ -74,3 +74,10 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Transcript-before-action STT adapter:** `transcribe_wav()` invokes `whisper-cli` with fixed argv on local `.wav` files (<= 32 MiB) and returns the transcript only; destructive actions remain blocked from voice-only approval (`permissions.rs`).
 - **Echo guard & mute:** `begin_listening()` and `transcribe_wav()` refuse input while muted or while OS TTS is speaking (`echo_suppression: true`). `interrupt()`, `emergency_stop`, and `RunEvent::Exit` kill any active TTS child process.
 
+## D-012: Phase 2.1 Mic Capture, Ephemeral WAV Guard & Verified STT Metadata (2027-01-02)
+- **Web Audio capture instead of native `cpal`:** Uses `navigator.mediaDevices.getUserMedia` + `AudioContext` + `ScriptProcessorNode` downsampled to 16 kHz mono 16-bit PCM WAV (`app/src/audio/micRecorder.ts`), avoiding fragile native ALSA/CoreAudio/WASAPI C dependencies across desktop CI targets.
+- **Zero lingering voice audio on disk:** Recorded WAV bytes are sent over Tauri IPC (`transcribe_audio_bytes`), validated (`validate_wav_bytes`), written to `<data_dir>/tmp/` with Unix `0600` permissions via `TempWavGuard`, and deleted automatically on `Drop` (even on error or panic).
+- **Verified `whisper.cpp` catalog:** Added MIT-licensed `ggerganov/whisper.cpp` LFS SHA-256 hashes and exact sizes (`ggml-tiny.bin`, `ggml-base.bin`, `ggml-small.bin`, `ggml-large-v3-turbo-q5_0.bin`) plus `ggml-org/whisper.cpp` release tag `b5907` to `config/models.json`. Binaries/models were **not** downloaded automatically without user approval.
+- **Hinglish STT mapping:** `validate_stt_language` maps `"hinglish"` / `"en-hi"` to Whisper `"auto"` mode, while allowing explicit `"en"` or `"hi"`.
+
+
