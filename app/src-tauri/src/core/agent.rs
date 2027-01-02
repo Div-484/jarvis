@@ -118,6 +118,75 @@ pub fn format_tool_reply(tool_name: &str, out: &Value) -> String {
                 .collect();
             format!("Matching notes:\n{}", lines.join("\n"))
         }
+        "timer_set" => format!(
+            "Timer set [{}]: {} (due {})",
+            out["id"].as_str().unwrap_or("?"),
+            out["title"].as_str().unwrap_or(""),
+            out["due_at"].as_str().unwrap_or("")
+        ),
+        "todo_add" => format!(
+            "Added to-do [{}]: {} ({})",
+            out["id"].as_str().unwrap_or("?"),
+            out["title"].as_str().unwrap_or(""),
+            out["priority"].as_str().unwrap_or("medium")
+        ),
+        "todo_list" => {
+            let items = out["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                return "No open to-dos right now.".into();
+            }
+            let lines: Vec<String> = items
+                .iter()
+                .take(10)
+                .map(|r| {
+                    format!(
+                        "- [{}] {} ({})",
+                        r["id"].as_str().unwrap_or("?"),
+                        r["title"].as_str().unwrap_or(""),
+                        r["priority"].as_str().unwrap_or("medium")
+                    )
+                })
+                .collect();
+            format!("Open to-dos:\n{}", lines.join("\n"))
+        }
+        "reminder_list" => {
+            let items = out["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                return "No active timers or reminders.".into();
+            }
+            let lines: Vec<String> = items
+                .iter()
+                .take(10)
+                .map(|r| {
+                    format!(
+                        "- [{}] {} ({}) · due {}",
+                        r["id"].as_str().unwrap_or("?"),
+                        r["title"].as_str().unwrap_or(""),
+                        r["kind"].as_str().unwrap_or("reminder"),
+                        r["due_at"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            format!("Active reminders:\n{}", lines.join("\n"))
+        }
+        "calendar_list" => {
+            let items = out["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                return "No local calendar events saved.".into();
+            }
+            let lines: Vec<String> = items
+                .iter()
+                .take(10)
+                .map(|r| {
+                    format!(
+                        "- {} · {}",
+                        r["start_at"].as_str().unwrap_or(""),
+                        r["title"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            format!("Calendar events:\n{}", lines.join("\n"))
+        }
         _ => out.to_string(),
     }
 }

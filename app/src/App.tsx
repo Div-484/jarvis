@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  CalendarCheck,
   Cpu,
   MessageSquare,
   Mic,
@@ -40,6 +41,7 @@ import {
 import { MicRecorder } from "./audio/micRecorder";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { Orb } from "./components/Orb";
+import { ProductivityTab } from "./components/ProductivityTab";
 import type {
   AuditEntry,
   BootstrapInfo,
@@ -51,7 +53,7 @@ import type {
   VoiceStatus,
 } from "./types";
 
-type TabId = "chat" | "models" | "audit" | "privacy" | "settings";
+type TabId = "chat" | "productivity" | "models" | "audit" | "privacy" | "settings";
 
 const QUICK_PROMPTS = [
   "calc 15% of 2400",
@@ -565,6 +567,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`nav-btn ${tab === "productivity" ? "active" : ""}`}
+            onClick={() => setTab("productivity")}
+          >
+            <CalendarCheck size={16} aria-hidden="true" /> Productivity
+          </button>
+          <button
+            type="button"
             className={`nav-btn ${tab === "models" ? "active" : ""}`}
             onClick={() => setTab("models")}
           >
@@ -658,6 +667,8 @@ export default function App() {
               </section>
             </>
           )}
+
+          {tab === "productivity" && <ProductivityTab />}
 
           {tab === "models" && (
             <>

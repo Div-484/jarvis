@@ -136,3 +136,56 @@ export interface VoiceStatus {
   input_devices: AudioDevice[];
   last_error: string | null;
 }
+
+export interface NoteRecord {
+  note_id: string;
+  content: string;
+  tags: string;
+  created_at: string;
+}
+
+export interface TodoRecord {
+  id: string;
+  title: string;
+  priority: "low" | "medium" | "high" | string;
+  due_at: string | null;
+  completed: boolean;
+  created_at: string;
+}
+
+export interface ReminderRecord {
+  id: string;
+  title: string;
+  kind: "timer" | "alarm" | "reminder" | string;
+  due_at: string;
+  duration_seconds: number | null;
+  status: "active" | "done" | "cancelled" | string;
+  created_at: string;
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  uid: string;
+  title: string;
+  start_at: string;
+  end_at: string | null;
+  location: string | null;
+  description: string | null;
+  created_at: string;
+}
+
+export interface RoutineRecord {
+  id: string;
+  name: string;
+  trigger_phrase: string;
+  steps: string[];
+  created_at: string;
+}
+
+export interface ImportSummary {
+  notes: number;
+  todos: number;
+  reminders: number;
+  calendar_events: number;
+  routines: number;
+}

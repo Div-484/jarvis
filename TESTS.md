@@ -125,8 +125,18 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [x] Frontend (`app/`, `npm run build`): zero TS errors, built in **`1.40s`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `257.62 kB` / `80.26 kB` gzip)
 - [x] Pure DSP/WAV helpers (`app/src/audio/micRecorder.ts`, Node 22): `computeRms`, `downsampleTo16kHz` (`48k→16k`), and `encodeMono16BitWav` RIFF/WAVE header checks passed (`micRecorder pure DSP tests PASSED`)
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **14/14 passed in `0.23s`** (added `voice_wav_validation_and_ephemeral_cleanup` verifying `TempWavGuard` deletes temp `.wav` immediately on drop/error, and `voice_language_normalization_and_vad_setting` incl. `q5_0` STT model lookup)
+- [x] GitHub Actions CI run `53271822243` (`ab235f5`): **`success`**
+
+## TESTED (Phase 3 — Linux VM Build & Rust Unit Tests, 2027-01-02)
+- [x] Frontend (`app/`, `npm run build` = `tsc --noEmit && vite build`): zero TS errors, built in **`902ms`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `272.25 kB` / `83.52 kB` gzip)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`): **17/17 passed in `0.70s`**, zero errors/warnings
+  - `productivity_todos_reminders_notes_update_and_wipe`: FTS5-synced note update, secret blocking on updates/todos, todo toggle/filter, reminder status, full `wipe_all()` clearing all Phase 3 tables
+  - `calendar_ics_roundtrip_escaping_and_secret_block`: RFC 5545 export/import escaping (`\,`, `\;`, `\n`), idempotent `uid` upsert, and secret rejection inside imported `.ics`
+  - `memory_json_export_import_routines_and_productivity_routes`: JSON export/import roundtrip (incl. Devanagari Hindi note FTS5 indexing), allowlisted routine enforcement (rejects `shell_exec`), and EN/Hinglish/Hindi timer/todo/reminder/calendar router checks (`110/110` existing suite still passing)
 
 ## NOT TESTED
+- [ ] Visual/interactive browser click-through of `ProductivityTab` inside packaged Tauri desktop app (timer countdown ticker, `.ics`/JSON file downloads, inline note edit)
+- [ ] OS background alarm/notification delivery when app window is minimized or closed (timers currently tick inside HUD UI)
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
 - [ ] Live microphone `getUserMedia` capture & RMS VAD auto-stop inside packaged WebView2/WebKitGTK on real hardware
@@ -139,8 +149,8 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] Android `CPH2359` live `llama-server` peak RAM & TTFT/tok/s numbers (chat verified, memory/speed not yet logged)
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM)
 - [ ] Disk-full failure test and prompt-injection inside actual file/note content
-- [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)
 - [ ] Battery readout (not implemented yet)
 - [ ] Wake word (`sherpa-onnx` / `openWakeWord` licenses & accuracy), Linux/macOS/Android/iOS real-hardware runs
+
 
 

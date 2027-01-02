@@ -80,4 +80,11 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Verified `whisper.cpp` catalog:** Added MIT-licensed `ggerganov/whisper.cpp` LFS SHA-256 hashes and exact sizes (`ggml-tiny.bin`, `ggml-base.bin`, `ggml-small.bin`, `ggml-large-v3-turbo-q5_0.bin`) plus `ggml-org/whisper.cpp` release tag `b5907` to `config/models.json`. Binaries/models were **not** downloaded automatically without user approval.
 - **Hinglish STT mapping:** `validate_stt_language` maps `"hinglish"` / `"en-hi"` to Whisper `"auto"` mode, while allowing explicit `"en"` or `"hi"`.
 
+## D-013: Phase 3 Storage (Option A) & Productivity Architecture (2027-01-02)
+- **Database Encryption Decision (Resolves `D-007`):** Accepted **Option A** — standard bundled SQLite + FTS5 (`unicode61`) + strict secret-blocking (`check_secret()` on all text/tags/titles/descriptions/`.ics`/JSON imports) + OS-level disk encryption (BitLocker / FileVault / Android FBE). Zero cross-compile pain across 5 OSes and instant English/Hindi search remains intact.
+- **Local-only Calendar (`.ics` RFC 5545):** Stores events locally with unique `uid`, CRLF export, line unfolding, backslash/comma/semicolon/newline escaping/unescaping, 2 MiB import cap, and idempotent upsert by `uid`.
+- **Editable/Exportable/Deletable Memory:** Full JSON export/import (`schema_version: 1`, 5 MiB cap, idempotent `INSERT OR IGNORE`, secret-checked). `wipe_all()` clears every table + FTS5 + `VACUUM`.
+- **Allowlisted Routines Only:** Routines can only execute `system_info`, `list_todos`, `list_reminders`, and `list_calendar` — never arbitrary shell commands.
+
+
 

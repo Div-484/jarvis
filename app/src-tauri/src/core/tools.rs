@@ -60,6 +60,41 @@ pub fn list_tool_schemas() -> Vec<ToolSchema> {
             required_args: &["query"],
             optional_args: &["limit"],
         },
+        ToolSchema {
+            name: "timer_set",
+            description: "Create a local countdown timer/reminder (requires write approval).",
+            permission: "write",
+            required_args: &["title", "duration_seconds"],
+            optional_args: &[],
+        },
+        ToolSchema {
+            name: "todo_add",
+            description: "Add a local to-do task (requires write approval).",
+            permission: "write",
+            required_args: &["title"],
+            optional_args: &["priority", "due_at"],
+        },
+        ToolSchema {
+            name: "todo_list",
+            description: "List local to-do tasks.",
+            permission: "read",
+            required_args: &[],
+            optional_args: &["include_done"],
+        },
+        ToolSchema {
+            name: "reminder_list",
+            description: "List active local timers, alarms, and reminders.",
+            permission: "read",
+            required_args: &[],
+            optional_args: &["include_done"],
+        },
+        ToolSchema {
+            name: "calendar_list",
+            description: "List local calendar events (.ics compatible).",
+            permission: "read",
+            required_args: &[],
+            optional_args: &["limit"],
+        },
     ]
 }
 
@@ -436,6 +471,40 @@ pub fn execute_tool(
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
             let results = memory.search_notes(q, limit)?;
             Ok(json!({ "query": q, "results": results }))
+        }
+        "timer_set" => {
+            let title = args["title"].as_str().ok_or("title must be a string")?;
+            let secs = args["duration_seconds"]
+                .as_u64()
+                .ok_or("duration_seconds must be a positive integer")?;
+            if secs == 0 || secs > 86_400 * 7 {
+                return Err("Timer duration must be between 1 second and 7 days.".into());
+            }
+            let due = (chrono::Utc::now() + chrono::Duration::seconds(secs as i64)).to_rfc3339();
+            let rec = memory.add_reminder(title, "timer", &due, Some(secs))?;
+            serde_json::to_value(rec).map_err(|e| e.to_string())
+        }
+        "todo_add" => {
+            let title = args["title"].as_str().ok_or("title must be a string")?;
+            let priority = args.get("priority").and_then(|v| v.as_str()).unwrap_or("medium");
+            let due_at = args.get("due_at").and_then(|v| v.as_str());
+            let rec = memory.add_todo(title, priority, due_at)?;
+            serde_json::to_value(rec).map_err(|e| e.to_string())
+        }
+        "todo_list" => {
+            let include_done = args.get("include_done").and_then(|v| v.as_bool()).unwrap_or(false);
+            let items = memory.list_todos(include_done)?;
+            Ok(json!({ "items": items }))
+        }
+        "reminder_list" => {
+            let include_done = args.get("include_done").and_then(|v| v.as_bool()).unwrap_or(false);
+            let items = memory.list_reminders(include_done)?;
+            Ok(json!({ "items": items }))
+        }
+        "calendar_list" => {
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+            let items = memory.list_calendar_events(limit)?;
+            Ok(json!({ "items": items }))
         }
         _ => Err(format!("Unknown tool '{name}'.")),
     }

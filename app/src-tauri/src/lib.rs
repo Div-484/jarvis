@@ -5,7 +5,10 @@ use core::audit::{AuditEntry, AuditLogger};
 use core::config::{AppConfig, ModelTier};
 use core::hardware::{probe_hardware, HardwareInfo};
 use core::llm::{generate_session_token, LocalLlmClient};
-use core::memory::MemoryStore;
+use core::memory::{
+    CalendarEventRecord, ImportSummary, MemoryStore, NoteRecord, ReminderRecord, RoutineRecord,
+    TodoRecord,
+};
 use core::models::{delete_installed_model, import_model_from_disk, list_models, ModelStatus};
 use core::sidecar::{SidecarManager, SidecarStatus};
 use core::tools::execute_tool;
@@ -497,6 +500,246 @@ fn transcribe_audio_bytes(wav_bytes: Vec<u8>, state: State<'_, AppState>) -> Res
     res
 }
 
+// --- Phase 3: Productivity, Local Calendar (.ics), Routines & Memory Export ---
+#[tauri::command]
+fn list_notes(query: Option<String>, limit: Option<usize>, state: State<'_, AppState>) -> Result<Vec<NoteRecord>, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.search_notes(query.as_deref().unwrap_or(""), limit.unwrap_or(50))
+}
+
+#[tauri::command]
+fn save_note_direct(content: String, tags: Option<String>, state: State<'_, AppState>) -> Result<NoteRecord, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let rec = mem.save_note(&content, tags.as_deref().unwrap_or(""))?;
+    state.audit.log("note_saved", "ok", Some("save_note_direct"), Some("write"), Some("ui"), json!({ "note_id": rec.note_id }));
+    Ok(rec)
+}
+
+#[tauri::command]
+fn update_note(note_id: String, content: String, tags: Option<String>, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.update_note(&note_id, &content, tags.as_deref().unwrap_or(""))?;
+    state.audit.log("note_updated", "ok", Some("update_note"), Some("write"), Some("ui"), json!({ "note_id": note_id, "updated": ok }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn delete_note(note_id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.delete_note(&note_id)?;
+    state.audit.log("note_deleted", "ok", Some("delete_note"), Some("sensitive"), Some("ui"), json!({ "note_id": note_id, "deleted": ok }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn list_todos(include_done: Option<bool>, state: State<'_, AppState>) -> Result<Vec<TodoRecord>, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.list_todos(include_done.unwrap_or(true))
+}
+
+#[tauri::command]
+fn add_todo(title: String, priority: Option<String>, due_at: Option<String>, state: State<'_, AppState>) -> Result<TodoRecord, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let rec = mem.add_todo(&title, priority.as_deref().unwrap_or("medium"), due_at.as_deref())?;
+    state.audit.log("todo_added", "ok", Some("add_todo"), Some("write"), Some("ui"), json!({ "id": rec.id, "priority": rec.priority }));
+    Ok(rec)
+}
+
+#[tauri::command]
+fn toggle_todo(id: String, completed: bool, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.set_todo_done(&id, completed)?;
+    state.audit.log("todo_toggled", "ok", Some("toggle_todo"), Some("write"), Some("ui"), json!({ "id": id, "completed": completed }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn delete_todo(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.delete_todo(&id)?;
+    state.audit.log("todo_deleted", "ok", Some("delete_todo"), Some("write"), Some("ui"), json!({ "id": id }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn list_reminders(include_done: Option<bool>, state: State<'_, AppState>) -> Result<Vec<ReminderRecord>, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.list_reminders(include_done.unwrap_or(false))
+}
+
+#[tauri::command]
+fn add_reminder(
+    title: String,
+    kind: String,
+    due_at: Option<String>,
+    duration_seconds: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<ReminderRecord, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let due = match due_at.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(d) => d.to_string(),
+        None => {
+            let secs = duration_seconds.ok_or("Provide either due_at or duration_seconds.")?;
+            if secs == 0 || secs > 86_400 * 7 {
+                return Err("Timer duration must be between 1 second and 7 days.".into());
+            }
+            (chrono::Utc::now() + chrono::Duration::seconds(secs as i64)).to_rfc3339()
+        }
+    };
+    let rec = mem.add_reminder(&title, &kind, &due, duration_seconds)?;
+    state.audit.log("reminder_added", "ok", Some("add_reminder"), Some("write"), Some("ui"), json!({ "id": rec.id, "kind": rec.kind }));
+    Ok(rec)
+}
+
+#[tauri::command]
+fn set_reminder_status(id: String, status: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.set_reminder_status(&id, &status)?;
+    state.audit.log("reminder_status", "ok", Some("set_reminder_status"), Some("write"), Some("ui"), json!({ "id": id, "status": status }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn delete_reminder(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.delete_reminder(&id)?;
+    state.audit.log("reminder_deleted", "ok", Some("delete_reminder"), Some("write"), Some("ui"), json!({ "id": id }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn list_calendar_events(limit: Option<usize>, state: State<'_, AppState>) -> Result<Vec<CalendarEventRecord>, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.list_calendar_events(limit.unwrap_or(50))
+}
+
+#[tauri::command]
+fn add_calendar_event(
+    title: String,
+    start_at: String,
+    end_at: Option<String>,
+    location: Option<String>,
+    description: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<CalendarEventRecord, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let rec = mem.add_calendar_event(None, &title, &start_at, end_at.as_deref(), location.as_deref(), description.as_deref())?;
+    state.audit.log("calendar_event_added", "ok", Some("add_calendar_event"), Some("write"), Some("ui"), json!({ "id": rec.id }));
+    Ok(rec)
+}
+
+#[tauri::command]
+fn delete_calendar_event(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.delete_calendar_event(&id)?;
+    state.audit.log("calendar_event_deleted", "ok", Some("delete_calendar_event"), Some("write"), Some("ui"), json!({ "id": id }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn export_calendar_ics(state: State<'_, AppState>) -> Result<String, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.export_calendar_ics()
+}
+
+#[tauri::command]
+fn import_calendar_ics(ics_text: String, state: State<'_, AppState>) -> Result<usize, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let count = mem.import_calendar_ics(&ics_text)?;
+    state.audit.log("calendar_ics_imported", "ok", Some("import_calendar_ics"), Some("write"), Some("ui"), json!({ "count": count }));
+    Ok(count)
+}
+
+#[tauri::command]
+fn list_routines(state: State<'_, AppState>) -> Result<Vec<RoutineRecord>, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    mem.list_routines()
+}
+
+#[tauri::command]
+fn save_routine(name: String, trigger_phrase: String, steps: Vec<String>, state: State<'_, AppState>) -> Result<RoutineRecord, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let rec = mem.save_routine(&name, &trigger_phrase, &steps)?;
+    state.audit.log("routine_saved", "ok", Some("save_routine"), Some("write"), Some("ui"), json!({ "id": rec.id, "steps": rec.steps }));
+    Ok(rec)
+}
+
+#[tauri::command]
+fn delete_routine(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let ok = mem.delete_routine(&id)?;
+    state.audit.log("routine_deleted", "ok", Some("delete_routine"), Some("write"), Some("ui"), json!({ "id": id }));
+    Ok(ok)
+}
+
+#[tauri::command]
+fn run_routine(id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let routine = mem
+        .get_routine(&id)?
+        .ok_or_else(|| "Routine not found.".to_string())?;
+    let mut sections = vec![format!("Routine: {}", routine.name)];
+    for step in &routine.steps {
+        let out = match step.as_str() {
+            "system_info" => {
+                let hw = probe_hardware(&cfg.data_dir, &cfg.model_tiers);
+                format!(
+                    "System: RAM {}/{} GB free | Disk {}/{} GB free | Tier {}",
+                    hw.ram_available_gb, hw.ram_total_gb, hw.disk_free_gb, hw.disk_total_gb, hw.recommended_tier
+                )
+            }
+            "list_todos" => {
+                let items = mem.list_todos(false)?;
+                if items.is_empty() {
+                    "To-Dos: none open".into()
+                } else {
+                    let list: Vec<String> = items.iter().take(5).map(|t| format!("{} ({})", t.title, t.priority)).collect();
+                    format!("To-Dos ({}): {}", items.len(), list.join("; "))
+                }
+            }
+            "list_reminders" => {
+                let items = mem.list_reminders(false)?;
+                if items.is_empty() {
+                    "Reminders: none active".into()
+                } else {
+                    let list: Vec<String> = items.iter().take(5).map(|r| format!("{} [{}]", r.title, r.kind)).collect();
+                    format!("Reminders ({}): {}", items.len(), list.join("; "))
+                }
+            }
+            "list_calendar" => {
+                let items = mem.list_calendar_events(5)?;
+                if items.is_empty() {
+                    "Calendar: no events".into()
+                } else {
+                    let list: Vec<String> = items.iter().map(|e| format!("{} @ {}", e.title, &e.start_at[..e.start_at.len().min(16)])).collect();
+                    format!("Calendar ({}): {}", items.len(), list.join("; "))
+                }
+            }
+            other => format!("Skipped unknown step: {other}"),
+        };
+        sections.push(format!("- {out}"));
+    }
+    state.audit.log("routine_executed", "ok", Some("run_routine"), Some("read"), Some("ui"), json!({ "id": id, "steps": routine.steps }));
+    Ok(sections.join("\n"))
+}
+
+#[tauri::command]
+fn export_memory_json(state: State<'_, AppState>) -> Result<String, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let raw = mem.export_memory_json()?;
+    state.audit.log("memory_exported", "ok", Some("export_memory_json"), Some("read"), Some("ui"), json!({ "bytes": raw.len() }));
+    Ok(raw)
+}
+
+#[tauri::command]
+fn import_memory_json(json_text: String, state: State<'_, AppState>) -> Result<ImportSummary, String> {
+    let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+    let summary = mem.import_memory_json(&json_text)?;
+    state.audit.log("memory_imported", "ok", Some("import_memory_json"), Some("write"), Some("ui"), serde_json::to_value(&summary).unwrap_or_default());
+    Ok(summary)
+}
+
 #[tauri::command]
 fn get_audit_log(limit: Option<usize>, state: State<'_, AppState>) -> Vec<AuditEntry> {
     state.audit.recent(limit.unwrap_or(50))
@@ -602,6 +845,29 @@ pub fn run() {
             interrupt_voice,
             transcribe_audio_file,
             transcribe_audio_bytes,
+            list_notes,
+            save_note_direct,
+            update_note,
+            delete_note,
+            list_todos,
+            add_todo,
+            toggle_todo,
+            delete_todo,
+            list_reminders,
+            add_reminder,
+            set_reminder_status,
+            delete_reminder,
+            list_calendar_events,
+            add_calendar_event,
+            delete_calendar_event,
+            export_calendar_ics,
+            import_calendar_ics,
+            list_routines,
+            save_routine,
+            delete_routine,
+            run_routine,
+            export_memory_json,
+            import_memory_json,
             get_audit_log,
             wipe_all_data
         ])
@@ -985,6 +1251,124 @@ mod tests {
         let q5 = mdir.join("ggml-large-v3-turbo-q5_0.bin");
         fs::write(&q5, b"stub").unwrap();
         assert_eq!(find_stt_model(&tmp, "whisper-large-v3-turbo").unwrap(), q5);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn productivity_todos_reminders_notes_update_and_wipe() {
+        let tmp = temp_dir("prod");
+        let mem = MemoryStore::open(&tmp.join("jarvis.db")).unwrap();
+
+        // Note update keeps FTS5 index synced & enforces secret block.
+        let note = mem.save_note("Old meeting topic", "work").unwrap();
+        assert_eq!(mem.search_notes("Old", 5).unwrap().len(), 1);
+        assert!(mem.update_note(&note.note_id, "Updated roadmap discussion", "work").unwrap());
+        assert!(mem.search_notes("Old", 5).unwrap().is_empty());
+        assert_eq!(mem.search_notes("roadmap", 5).unwrap()[0].note_id, note.note_id);
+        assert!(mem.update_note(&note.note_id, "password=leak", "work").is_err());
+
+        // Todos CRUD & secret guard.
+        let td = mem.add_todo("Buy SSD enclosure", "high", Some("2027-01-10")).unwrap();
+        assert_eq!(td.priority, "high");
+        assert!(mem.add_todo("save sk-1234567890abcdef1234", "low", None).is_err());
+        assert!(mem.set_todo_done(&td.id, true).unwrap());
+        assert!(mem.list_todos(false).unwrap().is_empty());
+        assert_eq!(mem.list_todos(true).unwrap().len(), 1);
+
+        // Reminders / timers CRUD.
+        let rm = mem.add_reminder("Tea timer", "timer", "2027-01-02T10:00:00Z", Some(300)).unwrap();
+        assert_eq!(rm.kind, "timer");
+        assert_eq!(mem.list_reminders(false).unwrap().len(), 1);
+        assert!(mem.set_reminder_status(&rm.id, "done").unwrap());
+        assert!(mem.list_reminders(false).unwrap().is_empty());
+
+        // Wipe clears ALL Phase 3 tables cleanly.
+        mem.wipe_all().unwrap();
+        assert!(mem.search_notes("", 10).unwrap().is_empty());
+        assert!(mem.list_todos(true).unwrap().is_empty());
+        assert!(mem.list_reminders(true).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn calendar_ics_roundtrip_escaping_and_secret_block() {
+        let tmp = temp_dir("ics");
+        let mem = MemoryStore::open(&tmp.join("jarvis.db")).unwrap();
+
+        mem.add_calendar_event(
+            Some("ev-001@jarvis.local"),
+            "Sync, Review; Demo",
+            "2027-01-05T09:30:00Z",
+            Some("2027-01-05T10:00:00Z"),
+            Some("Room A, Floor 2"),
+            Some("Line 1\nLine 2"),
+        )
+        .unwrap();
+        let ics = mem.export_calendar_ics().unwrap();
+        assert!(ics.contains("BEGIN:VCALENDAR"));
+        assert!(ics.contains("SUMMARY:Sync\\, Review\\; Demo"));
+        assert!(ics.contains("DESCRIPTION:Line 1\\nLine 2"));
+
+        // Re-import into a fresh DB verifies RFC 5545 unescaping & idempotency.
+        let mem2 = MemoryStore::open(&tmp.join("jarvis2.db")).unwrap();
+        let count = mem2.import_calendar_ics(&ics).unwrap();
+        assert_eq!(count, 1);
+        let events = mem2.list_calendar_events(10).unwrap();
+        assert_eq!(events[0].title, "Sync, Review; Demo");
+        assert_eq!(events[0].description.as_deref(), Some("Line 1\nLine 2"));
+
+        // Secret inside imported .ics is refused.
+        let bad_ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:bad\r\nDTSTART:20270105T090000Z\r\nSUMMARY:password=oops123\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert!(mem2.import_calendar_ics(bad_ics).is_err());
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn memory_json_export_import_routines_and_productivity_routes() {
+        let tmp = temp_dir("exp");
+        let mem = MemoryStore::open(&tmp.join("jarvis.db")).unwrap();
+        mem.save_note("Hello Hindi नमस्ते", "hi").unwrap();
+        mem.add_todo("Pack charger", "low", None).unwrap();
+        let rt = mem
+            .save_routine(
+                "Morning Brief",
+                "good morning",
+                &["system_info".into(), "list_todos".into()],
+            )
+            .unwrap();
+        assert_eq!(rt.steps.len(), 2);
+
+        // Arbitrary/unallowlisted routine step MUST be rejected.
+        assert!(mem.save_routine("Evil", "run", &["shell_exec".into()]).is_err());
+
+        let exported = mem.export_memory_json().unwrap();
+        let mem2 = MemoryStore::open(&tmp.join("jarvis2.db")).unwrap();
+        let summary = mem2.import_memory_json(&exported).unwrap();
+        assert_eq!(summary.notes, 1);
+        assert_eq!(summary.todos, 1);
+        assert_eq!(summary.routines, 1);
+        assert_eq!(mem2.search_notes("नमस्ते", 5).unwrap().len(), 1);
+
+        // Router checks for EN / Hinglish / Hindi productivity fast-paths (incl. groups 3 & 4).
+        let r1 = route_command("set timer 5 min");
+        assert_eq!(r1.tool_name.as_deref(), Some("timer_set"));
+        assert_eq!(r1.args["duration_seconds"], 300);
+
+        let r2 = route_command("10 min ka timer lagao");
+        assert_eq!(r2.tool_name.as_deref(), Some("timer_set"));
+        assert_eq!(r2.args["duration_seconds"], 600);
+
+        let r3 = route_command("2 मिनट टाइमर");
+        assert_eq!(r3.tool_name.as_deref(), Some("timer_set"));
+        assert_eq!(r3.args["duration_seconds"], 120);
+
+        assert_eq!(route_command("add todo: buy milk").tool_name.as_deref(), Some("todo_add"));
+        assert_eq!(route_command("show my todos").tool_name.as_deref(), Some("todo_list"));
+        assert_eq!(route_command("reminders dikhao").tool_name.as_deref(), Some("reminder_list"));
+        assert_eq!(route_command("show calendar").tool_name.as_deref(), Some("calendar_list"));
 
         let _ = fs::remove_dir_all(tmp);
     }

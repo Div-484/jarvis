@@ -195,5 +195,103 @@ pub fn route_command(text: &str) -> RouteResult {
         return done("direct_tool", Some("get_system_info"), json!({}), "Matched read-only system status intent.", t0);
     }
 
+    // Phase 3 productivity fast-paths (placed after existing routes to keep 110-command suite intact).
+    if let Some(cap) = timer_re().captures(raw) {
+        let num_m = cap.get(1).or_else(|| cap.get(3));
+        let unit_m = cap.get(2).or_else(|| cap.get(4));
+        if let (Some(nm), Some(um)) = (num_m, unit_m) {
+            if let Ok(n) = nm.as_str().parse::<u64>() {
+                let unit = um.as_str().to_lowercase();
+                let mult = if unit.starts_with('h') || unit == "घंटे" || unit == "घंटा" {
+                    3600
+                } else if unit.starts_with('m') || unit == "मिनट" {
+                    60
+                } else {
+                    1
+                };
+                let secs = n.saturating_mul(mult);
+                if secs > 0 && secs <= 86_400 * 7 {
+                    return done(
+                        "direct_tool",
+                        Some("timer_set"),
+                        json!({ "title": format!("{n} {unit} timer"), "duration_seconds": secs }),
+                        "Matched deterministic timer command.",
+                        t0,
+                    );
+                }
+            }
+        }
+    }
+
+    if let Some(cap) = todo_add_re().captures(raw) {
+        let title = cap[1].trim();
+        if !title.is_empty() {
+            return done(
+                "direct_tool",
+                Some("todo_add"),
+                json!({ "title": title }),
+                "Matched add to-do command.",
+                t0,
+            );
+        }
+    }
+
+    if todo_list_re().is_match(raw) {
+        return done("direct_tool", Some("todo_list"), json!({}), "Matched list to-dos intent.", t0);
+    }
+
+    if reminder_list_re().is_match(raw) {
+        return done("direct_tool", Some("reminder_list"), json!({}), "Matched list reminders intent.", t0);
+    }
+
+    if calendar_list_re().is_match(raw) {
+        return done("direct_tool", Some("calendar_list"), json!({}), "Matched list calendar intent.", t0);
+    }
+
     done("llm", None, json!({}), "No deterministic fast-path match; route to local LLM.", t0)
+}
+
+fn timer_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:set\s+(?:a\s+)?)?(?:timer\s+(?:for\s+)?(\d+)\s*(seconds?|secs?|sec|s|minutes?|mins?|min|m|hours?|hrs?|hr|h|सेकंड|मिनट|घंटे|घंटा)|(\d+)\s*(seconds?|secs?|sec|s|minutes?|mins?|min|m|hours?|hrs?|hr|h|सेकंड|मिनट|घंटे|घंटा)\s+(?:ka\s+)?(?:timer|टाइमर))"
+        ).unwrap()
+    })
+}
+
+fn todo_add_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:add\s+(?:to-?do|task)|to-?do\s+add|task\s+add|to-?do|task)\s*[:\-]\s*(.+)$"
+        ).unwrap()
+    })
+}
+
+fn todo_list_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:list\s+to-?dos?|show\s+(?:my\s+)?(?:to-?dos?|tasks?)|my\s+(?:to-?dos?|tasks?)|to-?dos?\s+dikhao|tasks?\s+dikhao|मेरे\s*टास्क\s*दिखाओ)$"
+        ).unwrap()
+    })
+}
+
+fn reminder_list_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:list\s+(?:reminders?|timers?|alarms?)|show\s+(?:my\s+)?(?:reminders?|timers?|alarms?)|my\s+(?:reminders?|timers?|alarms?)|(?:reminders?|timers?)\s+dikhao)$"
+        ).unwrap()
+    })
+}
+
+fn calendar_list_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:list\s+(?:events?|calendar)|show\s+(?:my\s+)?(?:events?|calendar|schedule)|my\s+(?:calendar|schedule)|calendar\s+dikhao)$"
+        ).unwrap()
+    })
 }
