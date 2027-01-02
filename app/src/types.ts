@@ -189,3 +189,37 @@ export interface ImportSummary {
   calendar_events: number;
   routines: number;
 }
+
+export interface WorkspaceDocEntry {
+  relative_path: string;
+  file_type: string;
+  size_bytes: number;
+}
+
+export interface IndexedDocRecord {
+  id: string;
+  relative_path: string;
+  file_type: string;
+  size_bytes: number;
+  sha256: string;
+  chunk_count: number;
+  injection_warning: boolean;
+  indexed_at: string;
+}
+
+export interface DocChunkHit {
+  chunk_id: string;
+  doc_id: string;
+  relative_path: string;
+  citation_ref: string;
+  content: string;
+  untrusted_flags: string[];
+}
+
+export interface DocQaResponse {
+  query: string;
+  answer: string;
+  source: string;
+  injection_warning: boolean;
+  hits: DocChunkHit[];
+}

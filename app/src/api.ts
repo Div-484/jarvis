@@ -206,3 +206,32 @@ export async function exportMemoryJson() {
 export async function importMemoryJson(jsonText: string) {
   return invoke<import("./types").ImportSummary>("import_memory_json", { jsonText });
 }
+
+// --- Phase 4: Sandboxed Documents & Data QA ---
+export async function listWorkspaceDocs() {
+  return invoke<import("./types").WorkspaceDocEntry[]>("list_workspace_docs");
+}
+
+export async function listIndexedDocs() {
+  return invoke<import("./types").IndexedDocRecord[]>("list_indexed_docs");
+}
+
+export async function indexDocument(relativePath: string) {
+  return invoke<import("./types").IndexedDocRecord>("index_document", { relativePath });
+}
+
+export async function indexAllDocuments() {
+  return invoke<import("./types").IndexedDocRecord[]>("index_all_documents");
+}
+
+export async function deleteIndexedDoc(docId: string) {
+  return invoke<boolean>("delete_indexed_doc", { docId });
+}
+
+export async function searchDocuments(query: string, limit = 6) {
+  return invoke<import("./types").DocChunkHit[]>("search_documents", { query, limit });
+}
+
+export async function askDocuments(query: string, limit = 5) {
+  return invoke<import("./types").DocQaResponse>("ask_documents", { query, limit });
+}

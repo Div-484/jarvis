@@ -86,5 +86,12 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Editable/Exportable/Deletable Memory:** Full JSON export/import (`schema_version: 1`, 5 MiB cap, idempotent `INSERT OR IGNORE`, secret-checked). `wipe_all()` clears every table + FTS5 + `VACUUM`.
 - **Allowlisted Routines Only:** Routines can only execute `system_info`, `list_todos`, `list_reminders`, and `list_calendar` — never arbitrary shell commands.
 
+## D-014: Phase 4 Sandboxed Documents & Anti-Injection Q&A (2027-01-02)
+- **Pure-Rust PDF extraction (`lopdf 0.48.0`, MIT):** Configured with `default-features = false` (no `rayon`/`image`/`chrono-clock`, zero C deps). Handles page-by-page extraction with `page N` citations; scanned/image-only PDFs fail cleanly and point to Phase 5 OCR.
+- **Strict Sandbox & Caps:** `resolve_sandboxed_doc()` confines reads to `allowed_search_dirs` (rejects `..`, absolute/drive paths, symlinks). Size caps: 2 MiB text / 10 MiB PDF / 200 chunks per doc.
+- **Untrusted-Document Defense:** `scan_injection_flags()` flags directive/override/command patterns inside docs; `format_untrusted_context()` wraps excerpts inside `<untrusted_document source="..." ref="...">` tags and neutralizes closing tag breakouts (`[/untrusted_document]`). Local LLM lock is released strictly before `.await`.
+- **Offline Fallback:** When local LLM is stopped, `ask_documents` still returns cited extractive FTS5 excerpts (`[file · lines/page]`).
+
+
 
 

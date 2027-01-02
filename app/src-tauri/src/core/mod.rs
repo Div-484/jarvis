@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod audit;
 pub mod config;
+pub mod docs;
 pub mod hardware;
 pub mod llm;
 pub mod memory;

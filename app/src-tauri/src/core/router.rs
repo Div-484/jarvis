@@ -248,7 +248,29 @@ pub fn route_command(text: &str) -> RouteResult {
         return done("direct_tool", Some("calendar_list"), json!({}), "Matched list calendar intent.", t0);
     }
 
+    if let Some(cap) = doc_search_re().captures(raw) {
+        let q = cap[1].trim();
+        if !q.is_empty() {
+            return done(
+                "direct_tool",
+                Some("doc_search"),
+                json!({ "query": q }),
+                "Matched read-only indexed document search intent.",
+                t0,
+            );
+        }
+    }
+
     done("llm", None, json!({}), "No deterministic fast-path match; route to local LLM.", t0)
+}
+
+fn doc_search_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:search\s+docs?|doc(?:ument)?\s+search|find\s+in\s+docs?|docs?\s+dhundh(?:o)?|डॉक(?:्स)?\s*(?:खोजो|ढूंढो))\s*[:\-]?\s*(.+)$"
+        ).unwrap()
+    })
 }
 
 fn timer_re() -> &'static Regex {

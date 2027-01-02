@@ -133,9 +133,19 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `productivity_todos_reminders_notes_update_and_wipe`: FTS5-synced note update, secret blocking on updates/todos, todo toggle/filter, reminder status, full `wipe_all()` clearing all Phase 3 tables
   - `calendar_ics_roundtrip_escaping_and_secret_block`: RFC 5545 export/import escaping (`\,`, `\;`, `\n`), idempotent `uid` upsert, and secret rejection inside imported `.ics`
   - `memory_json_export_import_routines_and_productivity_routes`: JSON export/import roundtrip (incl. Devanagari Hindi note FTS5 indexing), allowlisted routine enforcement (rejects `shell_exec`), and EN/Hinglish/Hindi timer/todo/reminder/calendar router checks (`110/110` existing suite still passing)
+- [x] GitHub Actions CI run `53273401061` (`973f444`): **`success`**
+
+## TESTED (Phase 4 — Linux VM Build & Rust Unit Tests, 2027-01-02)
+- [x] Frontend (`app/`, `npm run build` = `tsc --noEmit && vite build`): zero TS errors, built in **`906ms`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `279.45 kB` / `85.23 kB` gzip)
+- [x] Rust backend (`app/src-tauri/`, `cargo test` incl. `lopdf 0.48.0`): **20/20 passed in `0.53s`**, zero errors/warnings
+  - `docs_chunking_csv_summary_and_injection_scanner`: `lines 1-3` citations, CSV row/col summary, prompt-injection flag detection, and `</untrusted_document>` tag neutralization
+  - `docs_fts5_search_hindi_english_reindex_and_wipe`: EN + Devanagari Hindi `.md` FTS5 indexing/search, injection warning tagging, stale-chunk replacement on re-index, EN/Hinglish/Hindi `doc_search` routes, and `wipe_all()` cleanup
+  - `docs_sandbox_blocks_traversal_and_rejects_bad_pdf`: blocks `../secret.txt`, `/etc/passwd`, unsupported `.exe`, invalid/truncated PDF headers cleanly
 
 ## NOT TESTED
-- [ ] Visual/interactive browser click-through of `ProductivityTab` inside packaged Tauri desktop app (timer countdown ticker, `.ics`/JSON file downloads, inline note edit)
+- [ ] Real multi-page English/Hindi PDF text extraction & scanned/image-only PDF handling via `lopdf`
+- [ ] Live local LLM grounded Q&A resistance against embedded prompt-injection text inside real indexed documents
+- [ ] Visual/interactive browser click-through of `ProductivityTab` and `DocumentsTab` inside packaged Tauri desktop app
 - [ ] OS background alarm/notification delivery when app window is minimized or closed (timers currently tick inside HUD UI)
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
@@ -148,9 +158,10 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
 - [ ] Android `CPH2359` live `llama-server` peak RAM & TTFT/tok/s numbers (chat verified, memory/speed not yet logged)
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM)
-- [ ] Disk-full failure test and prompt-injection inside actual file/note content
+- [ ] Disk-full failure test
 - [ ] Battery readout (not implemented yet)
 - [ ] Wake word (`sherpa-onnx` / `openWakeWord` licenses & accuracy), Linux/macOS/Android/iOS real-hardware runs
+
 
 
 

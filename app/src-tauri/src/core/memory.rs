@@ -88,6 +88,18 @@ pub struct ImportSummary {
     pub routines: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct IndexedDocRecord {
+    pub id: String,
+    pub relative_path: String,
+    pub file_type: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub chunk_count: usize,
+    pub injection_warning: bool,
+    pub indexed_at: String,
+}
+
 fn secret_patterns() -> &'static [Regex] {
     static PATS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATS.get_or_init(|| {
@@ -293,7 +305,26 @@ impl MemoryStore {
                  trigger_phrase TEXT NOT NULL,
                  steps_json TEXT NOT NULL,
                  created_at TEXT NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS indexed_docs (
+                 id TEXT PRIMARY KEY,
+                 relative_path TEXT NOT NULL UNIQUE,
+                 file_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 sha256 TEXT NOT NULL,
+                 chunk_count INTEGER NOT NULL,
+                 injection_warning INTEGER NOT NULL DEFAULT 0,
+                 indexed_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS doc_chunks (
+                 id TEXT PRIMARY KEY,
+                 doc_id TEXT NOT NULL,
+                 citation_ref TEXT NOT NULL,
+                 content TEXT NOT NULL,
+                 untrusted_flags TEXT NOT NULL DEFAULT '[]'
+             );
+             CREATE VIRTUAL TABLE IF NOT EXISTS doc_chunks_fts
+                 USING fts5(chunk_id UNINDEXED, doc_id UNINDEXED, relative_path, citation_ref, content, tokenize='unicode61');",
         )
         .map_err(|e| format!("Database corrupt or FTS5 unavailable: {e}"))?;
         Ok(Self { conn })
@@ -991,6 +1022,159 @@ impl MemoryStore {
         Ok(summary)
     }
 
+    // --- Sandboxed Document Index (FTS5 unicode61 + untrusted-content flags) ---
+    pub fn upsert_indexed_doc(&self, parsed: &super::docs::ParsedDocument) -> Result<IndexedDocRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let existing_id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM indexed_docs WHERE relative_path = ?1",
+                params![parsed.relative_path],
+                |r| r.get(0),
+            )
+            .ok();
+        let doc_id = existing_id.unwrap_or_else(short_id);
+        let chunk_count = parsed.chunks.len();
+
+        let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Remove previous chunks so re-indexing never leaves stale citations.
+        tx.execute("DELETE FROM doc_chunks WHERE doc_id = ?1", params![doc_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM doc_chunks_fts WHERE doc_id = ?1", params![doc_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO indexed_docs (id, relative_path, file_type, size_bytes, sha256, chunk_count, injection_warning, indexed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(relative_path) DO UPDATE SET
+               file_type = excluded.file_type,
+               size_bytes = excluded.size_bytes,
+               sha256 = excluded.sha256,
+               chunk_count = excluded.chunk_count,
+               injection_warning = excluded.injection_warning,
+               indexed_at = excluded.indexed_at",
+            params![
+                doc_id,
+                parsed.relative_path,
+                parsed.file_type,
+                parsed.size_bytes as i64,
+                parsed.sha256,
+                chunk_count as i64,
+                if parsed.has_injection_warning { 1 } else { 0 },
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        for ch in &parsed.chunks {
+            let chunk_id = short_id();
+            let flags_json = serde_json::to_string(&ch.untrusted_flags).unwrap_or_else(|_| "[]".into());
+            tx.execute(
+                "INSERT INTO doc_chunks (id, doc_id, citation_ref, content, untrusted_flags)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![chunk_id, doc_id, ch.citation_ref, ch.content, flags_json],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO doc_chunks_fts (chunk_id, doc_id, relative_path, citation_ref, content)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![chunk_id, doc_id, parsed.relative_path, ch.citation_ref, ch.content],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+
+        Ok(IndexedDocRecord {
+            id: doc_id,
+            relative_path: parsed.relative_path.clone(),
+            file_type: parsed.file_type.clone(),
+            size_bytes: parsed.size_bytes,
+            sha256: parsed.sha256.clone(),
+            chunk_count,
+            injection_warning: parsed.has_injection_warning,
+            indexed_at: now,
+        })
+    }
+
+    pub fn list_indexed_docs(&self) -> Result<Vec<IndexedDocRecord>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, relative_path, file_type, size_bytes, sha256, chunk_count, injection_warning, indexed_at
+                 FROM indexed_docs ORDER BY relative_path ASC LIMIT 200",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(IndexedDocRecord {
+                    id: r.get(0)?,
+                    relative_path: r.get(1)?,
+                    file_type: r.get(2)?,
+                    size_bytes: r.get::<_, i64>(3)?.max(0) as u64,
+                    sha256: r.get(4)?,
+                    chunk_count: r.get::<_, i64>(5)?.max(0) as usize,
+                    injection_warning: r.get::<_, i64>(6)? != 0,
+                    indexed_at: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn search_doc_chunks(&self, query: &str, limit: usize) -> Result<Vec<super::docs::DocChunkHit>, String> {
+        let lim = limit.clamp(1, 20) as i64;
+        let fts_q = build_fts_query(query);
+        if fts_q.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT c.id, c.doc_id, f.relative_path, c.citation_ref, c.content, c.untrusted_flags
+                 FROM doc_chunks_fts f
+                 JOIN doc_chunks c ON c.id = f.chunk_id
+                 WHERE doc_chunks_fts MATCH ?1
+                 ORDER BY bm25(doc_chunks_fts)
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![fts_q, lim], |r| {
+                let flags_raw: String = r.get(5)?;
+                let flags: Vec<String> = serde_json::from_str(&flags_raw).unwrap_or_default();
+                Ok(super::docs::DocChunkHit {
+                    chunk_id: r.get(0)?,
+                    doc_id: r.get(1)?,
+                    relative_path: r.get(2)?,
+                    citation_ref: r.get(3)?,
+                    content: r.get(4)?,
+                    untrusted_flags: flags,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_indexed_doc(&self, doc_id: &str) -> Result<bool, String> {
+        let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let affected = tx
+            .execute("DELETE FROM indexed_docs WHERE id = ?1", params![doc_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM doc_chunks WHERE doc_id = ?1", params![doc_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM doc_chunks_fts WHERE doc_id = ?1", params![doc_id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(affected > 0)
+    }
+
     pub fn save_chat(&self, role: &str, content: &str, source: &str) -> Result<(), String> {
         let id = short_id();
         let created_at = Utc::now().to_rfc3339();
@@ -1013,6 +1197,9 @@ impl MemoryStore {
                  DELETE FROM reminders;
                  DELETE FROM calendar_events;
                  DELETE FROM routines;
+                 DELETE FROM indexed_docs;
+                 DELETE FROM doc_chunks;
+                 DELETE FROM doc_chunks_fts;
                  VACUUM;",
             )
             .map_err(|e| e.to_string())?;
