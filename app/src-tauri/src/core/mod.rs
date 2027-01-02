@@ -9,3 +9,4 @@ pub mod permissions;
 pub mod router;
 pub mod sidecar;
 pub mod tools;
+pub mod voice;

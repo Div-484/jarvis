@@ -40,6 +40,17 @@
     ],
     "allow_voice_approval_for_destructive": false
   },
+  "voice": {
+    "enabled": true,
+    "push_to_talk_shortcut": "Ctrl+Alt+J",
+    "wake_word_enabled": false,
+    "tts_enabled": true,
+    "language": "auto",
+    "vad_enabled": true,
+    "echo_suppression": true,
+    "selected_mic": null,
+    "show_transcript_before_action": true
+  },
   "language": {
     "supported": [
       "en",

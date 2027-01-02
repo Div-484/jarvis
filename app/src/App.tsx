@@ -3,26 +3,37 @@ import {
   Activity,
   Cpu,
   MessageSquare,
+  Mic,
+  MicOff,
   OctagonX,
   Send,
   Settings,
   Shield,
   Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import {
+  beginVoiceListen,
   deleteLocalModel,
   emergencyStop,
+  endVoiceListen,
   getAuditLog,
   getBootstrap,
   getSidecarStatus,
+  getVoiceStatus,
   importLocalModel,
+  interruptVoice,
   isTauriRuntime,
   listLocalModels,
   resolveApproval,
   sendMessage,
   setActiveTier,
+  setVoiceSettings,
+  speakText,
   startSidecar,
   stopSidecar,
+  transcribeAudioFile,
   wipeAllData,
 } from "./api";
 import { ApprovalModal } from "./components/ApprovalModal";
@@ -35,6 +46,7 @@ import type {
   OrbState,
   PendingApproval,
   SidecarStatus,
+  VoiceStatus,
 } from "./types";
 
 type TabId = "chat" | "models" | "audit" | "privacy" | "settings";
@@ -47,11 +59,32 @@ const QUICK_PROMPTS = [
   "notes dhundho laptop",
 ];
 
+function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
+  const parts = shortcut.split("+").map((p) => p.trim().toLowerCase());
+  if (parts.length < 2) return false;
+  const key = parts[parts.length - 1];
+  const mods = parts.slice(0, -1);
+  const needCtrl = mods.includes("ctrl") || mods.includes("control");
+  const needAlt = mods.includes("alt") || mods.includes("option");
+  const needShift = mods.includes("shift");
+  const needMeta = mods.includes("meta") || mods.includes("super") || mods.includes("cmd");
+  if (e.ctrlKey !== needCtrl || e.altKey !== needAlt || e.shiftKey !== needShift || e.metaKey !== needMeta) {
+    return false;
+  }
+  const pressed = e.key === " " ? "space" : e.key.toLowerCase();
+  return pressed === key;
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabId>("chat");
   const [info, setInfo] = useState<BootstrapInfo | null>(null);
   const [models, setModels] = useState<Record<string, ModelStatus>>({});
   const [sidecar, setSidecar] = useState<SidecarStatus | null>(null);
+  const [voice, setVoice] = useState<VoiceStatus | null>(null);
+  const [shortcutDraft, setShortcutDraft] = useState("Ctrl+Alt+J");
+  const [wavPath, setWavPath] = useState("");
+  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
+  const [inputChannel, setInputChannel] = useState<"text" | "voice">("text");
   const [importPaths, setImportPaths] = useState<Record<string, string>>({});
   const [modelMsg, setModelMsg] = useState<string | null>(null);
   const [modelBusy, setModelBusy] = useState(false);
@@ -85,6 +118,19 @@ export default function App() {
     }
   };
 
+  const refreshVoice = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const v = await getVoiceStatus();
+      setVoice(v);
+      setShortcutDraft(v.push_to_talk_shortcut);
+      if (v.speaking) setOrbState("speaking");
+      else if (v.listening) setOrbState("listening");
+    } catch (err) {
+      setVoiceMsg(`Voice status failed: ${String(err)}`);
+    }
+  };
+
   const refreshBootstrap = async () => {
     if (!isTauriRuntime()) {
       setRuntimeNote(
@@ -97,6 +143,7 @@ export default function App() {
       setInfo(data);
       setRuntimeNote(null);
       void refreshModelsAndSidecar(false);
+      void refreshVoice();
     } catch (err) {
       setRuntimeNote(`Failed loading backend status: ${String(err)}`);
     }
@@ -118,12 +165,19 @@ export default function App() {
   useEffect(() => {
     if (tab === "audit") void refreshAudit();
     if (tab === "models") void refreshModelsAndSidecar(false);
+    if (tab === "settings") void refreshVoice();
   }, [tab]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         void handleStop();
+        return;
+      }
+      const sc = voice?.push_to_talk_shortcut ?? "Ctrl+Alt+J";
+      if (matchesShortcut(e, sc)) {
+        e.preventDefault();
+        void handleTogglePtt();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -137,8 +191,10 @@ export default function App() {
   const handleSend = async (rawText?: string) => {
     const text = (rawText ?? input).trim();
     if (!text || busy) return;
+    const channel = rawText ? "text" : inputChannel;
     setInput("");
-    pushBubble({ role: "user", text });
+    setInputChannel("text");
+    pushBubble({ role: "user", text, meta: channel === "voice" ? "voice transcript" : undefined });
 
     if (!isTauriRuntime()) {
       pushBubble({
@@ -152,7 +208,7 @@ export default function App() {
     setBusy(true);
     setOrbState("thinking");
     try {
-      const res = await sendMessage(text, "text");
+      const res = await sendMessage(text, channel);
       const meta = [
         res.source,
         `router ${res.router_latency_ms}ms`,
@@ -170,8 +226,19 @@ export default function App() {
       if (res.pending_approval) {
         setPending(res.pending_approval);
       }
-      setOrbState("speaking");
-      window.setTimeout(() => setOrbState("idle"), 550);
+      if (voice?.tts_enabled && voice.tts_available && res.status === "ok") {
+        setOrbState("speaking");
+        try {
+          await speakText(res.reply);
+          void refreshVoice();
+        } catch {
+          setOrbState("idle");
+        }
+        window.setTimeout(() => void refreshVoice(), 800);
+        window.setTimeout(() => setOrbState("idle"), 2400);
+      } else {
+        setOrbState("idle");
+      }
     } catch (err) {
       pushBubble({
         role: "assistant",
@@ -181,6 +248,102 @@ export default function App() {
       setOrbState("idle");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleTogglePtt = async () => {
+    if (!isTauriRuntime()) {
+      setVoiceMsg("Push-to-talk backend runs inside the packaged desktop app.");
+      return;
+    }
+    try {
+      if (voice?.listening) {
+        const st = await endVoiceListen();
+        setVoice(st);
+        setOrbState("idle");
+        setVoiceMsg("Stopped listening. Review or send transcript above.");
+      } else {
+        const st = await beginVoiceListen();
+        setVoice(st);
+        setOrbState("listening");
+        setVoiceMsg(`Listening (${st.push_to_talk_shortcut})… Live mic capture requires OS audio backend (Phase 2.1).`);
+      }
+    } catch (err) {
+      setVoiceMsg(String(err));
+      setOrbState("idle");
+    }
+  };
+
+  const handleToggleMute = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ muted: !voice?.muted });
+      setVoice(st);
+      if (st.muted) setOrbState("idle");
+      setVoiceMsg(st.muted ? "Microphone muted." : "Microphone unmuted.");
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleToggleTts = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ ttsEnabled: !voice?.tts_enabled });
+      setVoice(st);
+      setVoiceMsg(st.tts_enabled ? "OS-native TTS enabled." : "TTS disabled.");
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleInterruptVoice = async () => {
+    setOrbState("idle");
+    if (!isTauriRuntime()) return;
+    try {
+      await interruptVoice();
+      await refreshVoice();
+      setVoiceMsg("Speech interrupted.");
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleSaveShortcut = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ pushToTalkShortcut: shortcutDraft });
+      setVoice(st);
+      setVoiceMsg(`Shortcut updated to ${st.push_to_talk_shortcut}.`);
+    } catch (err) {
+      setVoiceMsg(`Invalid shortcut: ${String(err)}`);
+    }
+  };
+
+  const handleSelectMic = async (micName: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const st = await setVoiceSettings({ selectedMic: micName });
+      setVoice(st);
+    } catch (err) {
+      setVoiceMsg(String(err));
+    }
+  };
+
+  const handleTranscribeWav = async () => {
+    if (!isTauriRuntime() || !wavPath.trim()) return;
+    setOrbState("thinking");
+    setVoiceMsg("Transcribing local .wav via whisper.cpp…");
+    try {
+      const transcript = await transcribeAudioFile(wavPath.trim());
+      setInput(transcript);
+      setInputChannel("voice");
+      setTab("chat");
+      setVoiceMsg("Transcript ready in chat input — review before sending.");
+      setOrbState("idle");
+    } catch (err) {
+      setVoiceMsg(`STT failed: ${String(err)}`);
+      setOrbState("idle");
     }
   };
 
@@ -209,6 +372,7 @@ export default function App() {
     if (!isTauriRuntime()) return;
     try {
       const msg = await emergencyStop();
+      await refreshVoice();
       pushBubble({ role: "system", text: `STOP: ${msg}` });
     } catch {
       /* ignore */
@@ -686,49 +850,216 @@ export default function App() {
           )}
 
           {tab === "settings" && (
-            <div className="card">
-              <h2>Local Storage & Endpoint</h2>
-              <div className="kv">
-                <span className="muted">Local LLM endpoint</span>
-                <span>{info?.llm_endpoint ?? "http://127.0.0.1:8080/v1/chat/completions"}</span>
+            <>
+              <div className="card">
+                <h2>Voice Engine (Phase 2)</h2>
+                <div className="kv">
+                  <span className="muted">Push-to-Talk Shortcut</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      type="text"
+                      value={shortcutDraft}
+                      onChange={(e) => setShortcutDraft(e.target.value)}
+                      aria-label="Push-to-talk shortcut"
+                      style={{
+                        width: 130,
+                        padding: "4px 8px",
+                        borderRadius: 6,
+                        border: "1px solid var(--border)",
+                        background: "var(--bg)",
+                        color: "var(--text)",
+                        fontSize: 12,
+                      }}
+                    />
+                    <button type="button" className="btn btn-ghost" onClick={() => void handleSaveShortcut()}>
+                      Save
+                    </button>
+                  </div>
+                </div>
+                <div className="kv">
+                  <span className="muted">Wake word ("Hey Jarvis")</span>
+                  <span className="pill warn">OFF by default (Phase 5)</span>
+                </div>
+                <div className="kv">
+                  <span className="muted">Echo Suppression</span>
+                  <span className="pill ok">
+                    {voice?.echo_suppression !== false ? "ON (mic blocked during TTS)" : "OFF"}
+                  </span>
+                </div>
+                <div className="kv">
+                  <span className="muted">OS-Native TTS</span>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span className="small">
+                      {voice ? `${voice.tts_backend} (${voice.tts_available ? "ready" : "missing"})` : "Desktop only"}
+                    </span>
+                    <button type="button" className="btn btn-ghost" onClick={() => void handleToggleTts()}>
+                      {voice?.tts_enabled ? "Disable" : "Enable"}
+                    </button>
+                  </div>
+                </div>
+                <div className="kv">
+                  <span className="muted">STT (whisper.cpp)</span>
+                  <span className="small">
+                    {voice
+                      ? `bin: ${voice.whisper_binary_found ? "found" : "missing"} · model (${voice.stt_model_name}): ${voice.stt_model_found ? "found" : "missing"}`
+                      : "Desktop only"}
+                  </span>
+                </div>
+                <div className="kv">
+                  <span className="muted">Microphone Device</span>
+                  <select
+                    value={voice?.selected_mic ?? ""}
+                    onChange={(e) => void handleSelectMic(e.target.value)}
+                    aria-label="Select microphone"
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border)",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      fontSize: 12,
+                      maxWidth: 240,
+                    }}
+                  >
+                    <option value="">System Default</option>
+                    {voice?.input_devices.map((d) => (
+                      <option key={d.id} value={d.name}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <input
+                    type="text"
+                    value={wavPath}
+                    onChange={(e) => setWavPath(e.target.value)}
+                    placeholder="Transcribe local .wav file (preview before sending)…"
+                    aria-label="Local WAV file path for STT"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      padding: "7px 10px",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!wavPath.trim()}
+                    onClick={() => void handleTranscribeWav()}
+                  >
+                    Transcribe
+                  </button>
+                </div>
+                <p className="small muted" style={{ marginTop: 8 }}>
+                  Shortcut works while the JARVIS window is focused. Voice transcripts are placed into the chat input for review and can never approve destructive actions by voice alone.
+                </p>
+                {voiceMsg && (
+                  <p className="small" style={{ marginTop: 6, color: "var(--accent)" }}>
+                    {voiceMsg}
+                  </p>
+                )}
               </div>
-              <div className="kv">
-                <span className="muted">Device data folder</span>
-                <span className="small">{info?.data_dir ?? "OS app data directory"}</span>
+
+              <div className="card">
+                <h2>Local Storage & Endpoint</h2>
+                <div className="kv">
+                  <span className="muted">Local LLM endpoint</span>
+                  <span>{info?.llm_endpoint ?? "http://127.0.0.1:8080/v1/chat/completions"}</span>
+                </div>
+                <div className="kv">
+                  <span className="muted">Device data folder</span>
+                  <span className="small">{info?.data_dir ?? "OS app data directory"}</span>
+                </div>
+                <div className="kv">
+                  <span className="muted">Telemetry / cloud upload</span>
+                  <span className="pill ok">None (0 bytes sent)</span>
+                </div>
+                <div className="kv">
+                  <span className="muted">Motion</span>
+                  <span>Respects OS reduced-motion setting</span>
+                </div>
               </div>
-              <div className="kv">
-                <span className="muted">Telemetry / cloud upload</span>
-                <span className="pill ok">None (0 bytes sent)</span>
-              </div>
-              <div className="kv">
-                <span className="muted">Motion</span>
-                <span>Respects OS reduced-motion setting</span>
-              </div>
-            </div>
+            </>
           )}
         </div>
 
         {tab === "chat" && (
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSend();
-            }}
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask in English, Hinglish, or Hindi (e.g. calc 25*16, system info)…"
-              aria-label="Message input"
-              disabled={busy}
-            />
-            <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()}>
-              <Send size={15} aria-hidden="true" style={{ marginRight: 6 }} />
-              Send
-            </button>
-          </form>
+          <>
+            {voiceMsg && (
+              <div style={{ padding: "4px 20px 0", fontSize: 12, color: "var(--accent)" }}>
+                {voiceMsg}
+              </div>
+            )}
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+            >
+              <button
+                type="button"
+                className={`btn ${voice?.muted ? "btn-danger" : "btn-ghost"}`}
+                onClick={() => void handleToggleMute()}
+                aria-label={voice?.muted ? "Unmute microphone" : "Mute microphone"}
+                title={voice?.muted ? "Unmute mic" : "Mute mic"}
+              >
+                {voice?.muted ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className={`btn ${voice?.listening ? "btn-danger" : "btn-ghost"}`}
+                onClick={() => void handleTogglePtt()}
+                aria-label={`Push to talk (${voice?.push_to_talk_shortcut ?? "Ctrl+Alt+J"})`}
+                title={`Push to talk (${voice?.push_to_talk_shortcut ?? "Ctrl+Alt+J"})`}
+              >
+                {voice?.listening ? "Stop Mic" : "PTT"}
+              </button>
+              {voice?.speaking && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => void handleInterruptVoice()}
+                  aria-label="Interrupt speech"
+                  title="Interrupt speech"
+                >
+                  <VolumeX size={16} aria-hidden="true" />
+                </button>
+              )}
+              {!voice?.speaking && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void handleToggleTts()}
+                  aria-label={voice?.tts_enabled ? "Mute TTS replies" : "Enable TTS replies"}
+                  title={voice?.tts_enabled ? "TTS ON" : "TTS OFF"}
+                >
+                  {voice?.tts_enabled ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
+                </button>
+              )}
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setInputChannel("text");
+                }}
+                placeholder="Ask in English, Hinglish, or Hindi (e.g. calc 25*16, system info)…"
+                aria-label="Message input"
+                disabled={busy}
+              />
+              <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()}>
+                <Send size={15} aria-hidden="true" style={{ marginRight: 6 }} />
+                Send
+              </button>
+            </form>
+          </>
         )}
       </main>
 

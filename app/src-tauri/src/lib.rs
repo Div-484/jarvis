@@ -9,6 +9,7 @@ use core::memory::MemoryStore;
 use core::models::{delete_installed_model, import_model_from_disk, list_models, ModelStatus};
 use core::sidecar::{SidecarManager, SidecarStatus};
 use core::tools::execute_tool;
+use core::voice::{VoiceManager, VoiceStatus};
 
 use serde::Serialize;
 use serde_json::json;
@@ -27,6 +28,7 @@ pub struct AppState {
     pub cancel_flag: Arc<AtomicBool>,
     pub pending_approvals: Mutex<HashMap<String, PendingApproval>>,
     pub sidecar: Mutex<SidecarManager>,
+    pub voice: Mutex<VoiceManager>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -201,16 +203,21 @@ fn emergency_stop(state: State<'_, AppState>) -> Result<String, String> {
         .ok()
         .and_then(|mut s| s.stop().ok())
         .unwrap_or(false);
+    let voice_stopped = state
+        .voice
+        .lock()
+        .map(|mut v| v.interrupt())
+        .unwrap_or(false);
     state.audit.log(
         "emergency_stop",
         "ok",
         None,
         None,
         Some("ui"),
-        json!({ "sidecar_stopped": stopped }),
+        json!({ "sidecar_stopped": stopped, "voice_interrupted": voice_stopped }),
     );
-    Ok(if stopped {
-        "All pending operations cancelled and local AI engine stopped.".into()
+    Ok(if stopped || voice_stopped {
+        "All pending operations, voice, and local AI engine stopped.".into()
     } else {
         "All pending operations cancelled.".into()
     })
@@ -340,6 +347,123 @@ fn stop_sidecar(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn get_voice_status(state: State<'_, AppState>) -> Result<VoiceStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    Ok(voice.status(&cfg))
+}
+
+#[tauri::command]
+fn set_voice_settings(
+    muted: Option<bool>,
+    tts_enabled: Option<bool>,
+    echo_suppression: Option<bool>,
+    push_to_talk_shortcut: Option<String>,
+    selected_mic: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<VoiceStatus, String> {
+    let mut cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?;
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    if let Some(m) = muted {
+        voice.set_muted(m);
+    }
+    if let Some(t) = tts_enabled {
+        voice.tts_enabled = t;
+        cfg.voice.tts_enabled = t;
+        if !t {
+            let _ = voice.interrupt();
+        }
+    }
+    if let Some(e) = echo_suppression {
+        voice.echo_suppression = e;
+        cfg.voice.echo_suppression = e;
+    }
+    if let Some(sc) = push_to_talk_shortcut {
+        let valid = voice.update_shortcut(&sc)?;
+        cfg.voice.push_to_talk_shortcut = valid;
+    }
+    if let Some(mic) = selected_mic {
+        let trimmed = mic.trim();
+        let val = if trimmed.is_empty() { None } else { Some(trimmed.to_string()) };
+        voice.selected_mic = val.clone();
+        cfg.voice.selected_mic = val;
+    }
+    let st = voice.status(&cfg);
+    state.audit.log(
+        "voice_settings_updated",
+        "ok",
+        Some("set_voice_settings"),
+        Some("write"),
+        Some("ui"),
+        json!({ "muted": st.muted, "tts_enabled": st.tts_enabled, "shortcut": st.push_to_talk_shortcut }),
+    );
+    Ok(st)
+}
+
+#[tauri::command]
+fn begin_voice_listen(state: State<'_, AppState>) -> Result<VoiceStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    voice.begin_listening()?;
+    Ok(voice.status(&cfg))
+}
+
+#[tauri::command]
+fn end_voice_listen(state: State<'_, AppState>) -> Result<VoiceStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    voice.end_listening();
+    Ok(voice.status(&cfg))
+}
+
+#[tauri::command]
+fn speak_text(text: String, state: State<'_, AppState>) -> Result<String, String> {
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    let res = voice.speak(&text);
+    state.audit.log(
+        "voice_speak",
+        if res.is_ok() { "ok" } else { "error" },
+        Some("speak_text"),
+        Some("navigate"),
+        Some("ui"),
+        json!({ "chars": text.chars().count() }),
+    );
+    res
+}
+
+#[tauri::command]
+fn interrupt_voice(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    let stopped = voice.interrupt();
+    state.audit.log(
+        "voice_interrupted",
+        "ok",
+        Some("interrupt_voice"),
+        Some("navigate"),
+        Some("ui"),
+        json!({ "stopped": stopped }),
+    );
+    Ok(stopped)
+}
+
+#[tauri::command]
+fn transcribe_audio_file(wav_path: String, state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let mut voice = state.voice.lock().map_err(|_| "Voice lock poisoned.")?;
+    // Returns transcript ONLY — never auto-executes so UI shows transcript before risky actions.
+    let res = voice.transcribe_wav(&cfg, &PathBuf::from(&wav_path), None);
+    state.audit.log(
+        "voice_transcribe",
+        if res.is_ok() { "ok" } else { "error" },
+        Some("transcribe_audio_file"),
+        Some("read"),
+        Some("voice"),
+        json!({ "ok": res.is_ok() }),
+    );
+    res
+}
+
+#[tauri::command]
 fn get_audit_log(limit: Option<usize>, state: State<'_, AppState>) -> Vec<AuditEntry> {
     state.audit.recent(limit.unwrap_or(50))
 }
@@ -396,6 +520,7 @@ pub fn run() {
                 .ok()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| generate_session_token().unwrap_or_default());
+            let voice_mgr = VoiceManager::from_config(&cfg.voice);
 
             audit.log(
                 "app_started",
@@ -419,6 +544,7 @@ pub fn run() {
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 pending_approvals: Mutex::new(HashMap::new()),
                 sidecar: Mutex::new(SidecarManager::new()),
+                voice: Mutex::new(voice_mgr),
             });
             Ok(())
         })
@@ -434,6 +560,13 @@ pub fn run() {
             get_sidecar_status,
             start_sidecar,
             stop_sidecar,
+            get_voice_status,
+            set_voice_settings,
+            begin_voice_listen,
+            end_voice_listen,
+            speak_text,
+            interrupt_voice,
+            transcribe_audio_file,
             get_audit_log,
             wipe_all_data
         ])
@@ -443,6 +576,9 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             if let Some(state) = handle.try_state::<AppState>() {
+                if let Ok(mut voice) = state.voice.lock() {
+                    let _ = voice.interrupt();
+                }
                 if let Ok(mut sidecar) = state.sidecar.lock() {
                     let _ = sidecar.stop();
                 }
@@ -655,6 +791,72 @@ mod tests {
         let mut mgr = SidecarManager::new();
         assert!(!mgr.status(&cfg).running);
         assert!(mgr.start(&cfg, "tok", None).is_err());
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn voice_shortcut_validation_and_tts_safety() {
+        use super::core::voice::{build_os_tts_command, sanitize_tts_text, validate_shortcut};
+
+        assert_eq!(validate_shortcut("Ctrl+Alt+J").unwrap(), "Ctrl+Alt+J");
+        assert_eq!(validate_shortcut("Alt + Space").unwrap(), "Alt+Space");
+        assert!(validate_shortcut("").is_err());
+        assert!(validate_shortcut("J").is_err());
+        assert!(validate_shortcut("Foo+J").is_err());
+
+        let dirty = "Hello\x00\x07\nWorld";
+        assert_eq!(sanitize_tts_text(dirty), "Hello World");
+        assert_eq!(sanitize_tts_text(&"a".repeat(1500)).chars().count(), 1000);
+
+        let evil = "hi; Remove-Item -Recurse C:\\";
+        let (prog, args, env_pair) = build_os_tts_command(evil, "windows", None).unwrap();
+        assert_eq!(prog, "powershell");
+        // Malicious text MUST NEVER be interpolated into the PowerShell script args.
+        assert!(!args.iter().any(|a| a.contains("Remove-Item")));
+        let (ek, ev) = env_pair.unwrap();
+        assert_eq!(ek, "JARVIS_TTS_TEXT");
+        assert_eq!(ev, evil);
+
+        let (mprog, margs, menv) = build_os_tts_command("--flag-test", "macos", None).unwrap();
+        assert_eq!(mprog, "say");
+        assert_eq!(margs[0], "--");
+        assert!(menv.is_none());
+
+        assert!(build_os_tts_command("hello", "linux", None).is_none());
+        let (lprog, largs, _) = build_os_tts_command("namaste", "linux", Some("espeak-ng")).unwrap();
+        assert_eq!(lprog, "espeak-ng");
+        assert_eq!(largs[0], "--");
+    }
+
+    #[test]
+    fn voice_mute_state_and_missing_stt_fail_cleanly() {
+        use super::core::voice::VoiceManager;
+
+        let tmp = temp_dir("voice");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let mut vm = VoiceManager::from_config(&cfg.voice);
+
+        // Mute blocks listening cleanly.
+        vm.set_muted(true);
+        assert!(vm.begin_listening().is_err());
+        vm.set_muted(false);
+        assert!(vm.begin_listening().is_ok());
+        assert!(vm.listening);
+        vm.end_listening();
+        assert!(!vm.listening);
+
+        // Non-WAV & missing WAV fail cleanly without panicking.
+        let txt_file = tmp.join("clip.txt");
+        fs::write(&txt_file, b"not audio").unwrap();
+        assert!(vm.transcribe_wav(&cfg, &txt_file, None).is_err());
+        assert!(vm.transcribe_wav(&cfg, &tmp.join("missing.wav"), None).is_err());
+
+        // Real WAV file fails cleanly when whisper-cli is not installed.
+        let wav_file = tmp.join("clip.wav");
+        fs::write(&wav_file, b"RIFF0000WAVE").unwrap();
+        let err = vm.transcribe_wav(&cfg, &wav_file, Some(&tmp.join("no_whisper"))).unwrap_err();
+        assert!(err.contains("not found"));
+
         let _ = fs::remove_dir_all(tmp);
     }
 }

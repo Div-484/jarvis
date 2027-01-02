@@ -114,9 +114,17 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **10/10 passed in `0.18s`** (added `model_import_verifies_sha256_rejects_mismatch_and_deletes_cleanly` and `sidecar_thread_capping_and_missing_model_error`)
 - [x] GitHub Actions CI run `52994325715` (`2a3d91a`): **`success`** (Phase 0 Python + Windows NSIS `.exe` + Linux `.deb`)
 
+## TESTED (Phase 2 — Linux VM Build & Rust Unit Tests, 2027-01-02)
+- [x] Frontend (`app/`, `npm run build` = `tsc --noEmit && vite build`): zero TS errors, built in **`1.12s`** (`index.html` `0.41 kB`, CSS `6.18 kB` / `1.93 kB` gzip, JS `250.76 kB` / `78.04 kB` gzip)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`): **12/12 passed in `0.23s`** (added `voice_shortcut_validation_and_tts_safety` and `voice_mute_state_and_missing_stt_fail_cleanly`)
+  - Verified zero warnings/errors during compile of `jarvis-desktop v0.1.0` (`voice.rs`, `config.rs`, `lib.rs`)
+
 ## NOT TESTED
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
+- [ ] Live microphone PCM recording, VAD, and global OS-wide push-to-talk hotkey (Phase 2 currently supports window-focused shortcut + local `.wav` STT adapter)
+- [ ] Real OS-native TTS audio playback (`windows-sapi` PowerShell, macOS `say`, Linux `espeak-ng`/`spd-say`) and echo-guard interruption on hardware
+- [ ] Real `whisper.cpp` (`whisper-cli`) WAV transcription accuracy on quiet/noisy room English, Hindi, and Hinglish clips
 - [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
 - [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
@@ -125,4 +133,5 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] Disk-full failure test and prompt-injection inside actual file/note content
 - [ ] Database encryption (SQLCipher vs OS/field encryption decision pending before Phase 3)
 - [ ] Battery readout (not implemented yet)
-- [ ] Voice (`whisper.cpp`, TTS, wake word), Linux/macOS/Android/iOS real-hardware runs
+- [ ] Wake word (`sherpa-onnx` / `openWakeWord` licenses & accuracy), Linux/macOS/Android/iOS real-hardware runs
+

@@ -5,6 +5,7 @@ import type {
   BootstrapInfo,
   ModelStatus,
   SidecarStatus,
+  VoiceStatus,
 } from "./types";
 
 export const isTauriRuntime = (): boolean =>
@@ -52,6 +53,40 @@ export async function startSidecar(): Promise<SidecarStatus> {
 
 export async function stopSidecar(): Promise<boolean> {
   return invoke<boolean>("stop_sidecar");
+}
+
+export async function getVoiceStatus(): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("get_voice_status");
+}
+
+export async function setVoiceSettings(opts: {
+  muted?: boolean;
+  ttsEnabled?: boolean;
+  echoSuppression?: boolean;
+  pushToTalkShortcut?: string;
+  selectedMic?: string;
+}): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("set_voice_settings", opts);
+}
+
+export async function beginVoiceListen(): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("begin_voice_listen");
+}
+
+export async function endVoiceListen(): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("end_voice_listen");
+}
+
+export async function speakText(text: string): Promise<string> {
+  return invoke<string>("speak_text", { text });
+}
+
+export async function interruptVoice(): Promise<boolean> {
+  return invoke<boolean>("interrupt_voice");
+}
+
+export async function transcribeAudioFile(wavPath: string): Promise<string> {
+  return invoke<string>("transcribe_audio_file", { wavPath });
 }
 
 export async function getAuditLog(limit = 60): Promise<AuditEntry[]> {

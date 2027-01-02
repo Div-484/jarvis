@@ -107,3 +107,30 @@ export interface SidecarStatus {
   uptime_seconds: number | null;
   threads: number;
 }
+
+export interface AudioDevice {
+  id: string;
+  name: string;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
+  muted: boolean;
+  listening: boolean;
+  speaking: boolean;
+  echo_suppression: boolean;
+  echo_guard_active: boolean;
+  push_to_talk_shortcut: string;
+  wake_word_enabled: boolean;
+  tts_enabled: boolean;
+  tts_backend: string;
+  tts_available: boolean;
+  whisper_binary_found: boolean;
+  whisper_binary_path: string | null;
+  stt_model_name: string;
+  stt_model_found: boolean;
+  stt_model_path: string | null;
+  selected_mic: string | null;
+  input_devices: AudioDevice[];
+  last_error: string | null;
+}

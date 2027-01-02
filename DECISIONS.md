@@ -66,3 +66,11 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Bundled SQLite FTS5:** `rusqlite 0.44.0` with `features = ["bundled"]` verified FTS5 `unicode61` works out-of-the-box for English and Hindi Devanagari.
 - **Vite 8 default minifier:** Uses built-in Oxc minifier (no deprecated `esbuild` minify option needed).
 - **Non-blocking DB lock:** `Mutex<MemoryStore>` is never held across `.await`, keeping `emergency_stop` and `wipe_all_data` responsive and guaranteeing `Send` futures.
+
+## D-011: Phase 2 Voice Architecture & Safety Decisions (2027-01-02)
+- **Zero-injection OS-native TTS:** On Windows, PowerShell receives speech text via `$env:JARVIS_TTS_TEXT` (zero script interpolation). macOS uses `say -- <text>`; Linux uses `espeak-ng -- <text>` or `spd-say -- <text>`. Control chars stripped and length capped at 1,000 chars.
+- **Window-focused Push-to-Talk first:** `Ctrl+Alt+J` (configurable, requires modifier + key) works while the HUD window is focused. Global OS-wide hotkey plugin (incl. Wayland/X11/macOS accessibility permissions) deferred to Phase 2.1/Phase 6.
+- **Wake word OFF by default:** `wake_word_enabled: false` until engine and weight-file licenses (`sherpa-onnx` / `openWakeWord`) are verified individually (see `D-006`).
+- **Transcript-before-action STT adapter:** `transcribe_wav()` invokes `whisper-cli` with fixed argv on local `.wav` files (<= 32 MiB) and returns the transcript only; destructive actions remain blocked from voice-only approval (`permissions.rs`).
+- **Echo guard & mute:** `begin_listening()` and `transcribe_wav()` refuse input while muted or while OS TTS is speaking (`echo_suppression: true`). `interrupt()`, `emergency_stop`, and `RunEvent::Exit` kill any active TTS child process.
+

@@ -69,6 +69,35 @@ pub struct PermissionsConfig {
     pub allow_voice_approval_for_destructive: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceConfig {
+    pub enabled: bool,
+    pub push_to_talk_shortcut: String,
+    pub wake_word_enabled: bool,
+    pub tts_enabled: bool,
+    pub language: String,
+    pub vad_enabled: bool,
+    pub echo_suppression: bool,
+    pub selected_mic: Option<String>,
+    pub show_transcript_before_action: bool,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            push_to_talk_shortcut: "Ctrl+Alt+J".into(),
+            wake_word_enabled: false,
+            tts_enabled: true,
+            language: "auto".into(),
+            vad_enabled: true,
+            echo_suppression: true,
+            selected_mic: None,
+            show_transcript_before_action: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppFile {
     pub schema_version: u32,
@@ -78,6 +107,8 @@ pub struct AppFile {
     pub agent: AgentConfig,
     pub storage: StorageConfig,
     pub permissions: PermissionsConfig,
+    #[serde(default)]
+    pub voice: VoiceConfig,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,6 +123,7 @@ pub struct AppConfig {
     pub allowed_search_dirs: Vec<PathBuf>,
     pub max_search_results: usize,
     pub permissions: PermissionsConfig,
+    pub voice: VoiceConfig,
     pub model_tiers: BTreeMap<String, ModelTier>,
 }
 
@@ -160,6 +192,7 @@ impl AppConfig {
             allowed_search_dirs,
             max_search_results: app.storage.max_search_results.max(1),
             permissions: app.permissions,
+            voice: app.voice,
             model_tiers: models.tiers,
         })
     }
