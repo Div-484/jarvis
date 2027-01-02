@@ -25,8 +25,36 @@ def _cli_approval(tool_name: str, level: str, action_summary: str, channel: str)
     return ans in {"y", "yes"}
 
 
+def _available_ram_gb() -> float | None:
+    """Reads MemAvailable on Linux/Android Termux without external packages."""
+    meminfo = Path("/proc/meminfo")
+    if not meminfo.is_file():
+        return None
+    try:
+        for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("MemAvailable:"):
+                kb = int(line.split()[1])
+                return kb / (1024 * 1024)
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def auto_select_tier(requested: str | None) -> tuple[str | None, str | None]:
+    """Drops to tier_0 automatically when free RAM < 4 GiB (e.g. Android CPH2359)."""
+    if requested is not None:
+        return requested, None
+    avail = _available_ram_gb()
+    if avail is not None and avail < 4.0:
+        return "tier_0", f"Auto-selected tier_0 (available RAM {avail:.1f} GiB < 4.0 GiB)."
+    return None, None
+
+
 def build_agent(root_dir: Path, tier: str | None = None, auto_approve: bool = False) -> tuple[JarvisAgent, MemoryStore]:
-    cfg = load_config(root_dir, override_tier=tier)
+    chosen_tier, note = auto_select_tier(tier)
+    cfg = load_config(root_dir, override_tier=chosen_tier)
+    if note:
+        print(f"[TIER GUARD] {note}", file=sys.stderr)
     memory = MemoryStore(cfg.db_path)
     audit = AuditLogger(cfg.audit_log_path)
     tools = ToolRegistry(cfg, memory)

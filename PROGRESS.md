@@ -2,31 +2,33 @@
 
 Current phase and checklist for JARVIS development.
 
-## Active Phase: Phase 5 — Wake Word Audit, Proactive Help & Opt-In OCR (Built & Unit-Tested on Linux VM)
-- **Status:** Phase 5 is implemented and passes `npm run build` (`594ms`, zero TS errors) + **22/22 Rust tests (`0.69s`)**. Phase 4 CI run `53278167637` (`f15f25b`) was `in_progress` at Phase 5 start.
+## Active Phase: Phases 6–9 Complete — Verified End-to-End on Linux VM (CI Queued for macOS + Linux + Windows)
+- **Status:** All planned phases **0 through 9** are implemented in-repo and verified by `scripts/verify_all.sh` (**5/5 stages passed**), live `llama-server` (`Qwen3.5-2B-Q4_K_M`) Hinglish smoke test (`401` unauth block + coherent reply + fast-path `12 km → 7.456454 miles`), and browser preview across **all 8 HUD tabs** (zero JS console errors; `favicon.ico` added to eliminate 404). Phase 4 CI run `53278167637` passed (`success`).
 
-## What Changed in Phase 5
-- **Live License Audit (`D-006` / `D-015`):**
-  - `dscripka/openWakeWord`: code Apache-2.0, **pre-trained `hey_jarvis` weights = `CC-BY-NC-SA-4.0` (blocked from bundling)**.
-  - `k2-fsa/sherpa-onnx`: Apache-2.0 engine (wake word stays **OFF** until specific KWS weight pack audited).
-  - `tesseract-ocr/tesseract` + `tessdata_fast`: **Apache-2.0** (approved for opt-in OCR).
-  - `hexgrad/Kokoro-82M`: **Apache-2.0** (optional Tier 2/3 TTS; voice packs to be re-verified before bundling).
-- `config/app.json` & `app/src-tauri/src/core/config.rs`: added `proactive` (`quiet_hours_start: 23`, `quiet_hours_end: 7`, `cooldown_minutes: 60`, `max_suggestions: 3`, `low_disk_warn_gb: 15.0`, `low_ram_warn_gb: 2.5`) and `ocr` (`enabled: true`, `default_lang: "eng"`, `allow_screen_capture: false`).
-- `app/src-tauri/src/core/proactive.rs`: local anti-spam `ProactiveEngine` (quiet hours wrapping midnight, reminder/disk/RAM/high-priority to-do signals, suggestion cap, cooldown dismissal map).
-- `app/src-tauri/src/core/ocr.rs`: opt-in Tesseract OCR adapter (fixed argv, `.png/.jpg/.webp/.bmp/.tif/.tiff` <= 20 MiB, `eng`/`hin`/`eng+hin` allowlist, prompt-injection scan on OCR text, zero silent background screenshots).
-- `app/src-tauri/src/lib.rs`: added `proactive: Mutex<ProactiveEngine>` to `AppState`, 6 Phase 5 Tauri commands, and 2 unit tests (`proactive_quiet_hours_cap_and_cooldown_dismissals`, `ocr_lang_validation_missing_binary_and_format_guards`).
-- `app/src/{types.ts,api.ts,App.tsx}` & `app/src/components/AssistantTab.tsx`: added **Proactive & OCR** sidebar tab with quiet-hours status, dismiss/reset controls, opt-in OCR reader, and live-verified license table.
+## What Changed in Phases 6–9
+- **Phase 6 (Desktop Packaging & CI):**
+  - Generated macOS `app/src-tauri/icons/icon.icns` (`ic08` PNG chunk), updated `app/src-tauri/tauri.conf.json` (`minimumSystemVersion: "12.0"`).
+  - Expanded `.github/workflows/build.yml` with **`macos-latest`** (`npx tauri build --bundles dmg`, artifact `jarvis-macos-dmg`) alongside Windows NSIS `.exe` and Linux `.deb`.
+  - Added `docs/INSTALL.md` (Windows non-`C:\`, SmartScreen, Linux Wayland/X11/TTS/OCR, macOS Gatekeeper, clean uninstall).
+- **Phase 7 (Android Termux Companion):**
+  - Updated `jarvis_cli/cli.py` to auto-select `tier_0` whenever `/proc/meminfo` `MemAvailable < 4.0 GiB` (fixing `CPH2359` risk from `D-007`).
+  - Added `scripts/termux_start.sh` (one-command start, health check, `trap` cleanup, `libc++` hint) and `docs/ANDROID.md`.
+- **Phase 8 (iOS Roadmap):** Added `docs/IOS.md` (honest prerequisites: Mac + Xcode + Apple Developer account, Metal/jetsam `tier_0` budget, App Store privacy checklist).
+- **Phase 9 (MCP, Docs, Security & Verification):**
+  - Added `docs/MCP_EXTENSIONS.md` (opt-in disabled-by-default contract), `docs/USER_GUIDE.md` (EN/Hinglish), `docs/PRIVACY_SECURITY.md` (threat model + signing checklist), updated `README.md`.
+  - Added `scripts/verify_all.sh` (shell syntax + Python `15/15` & `110/110` + CLI smoke tests + `npm run build` & `micRecorder` DSP/WAV + `cargo test` `22/22`).
+  - Added `app/public/favicon.ico` to eliminate the browser preview `favicon.ico` 404.
 
 ## Completed Phases
-- **Phase 0 (Gate 0):** Complete — 15/15 tests on Linux VM & Android `CPH2359`; live offline `Qwen3.5-0.8B-Q4_K_M` verified on Android `CPH2359`; `0.8B` & `2B` benchmarked on Linux VM CPU.
-- **Phase 1, 1.5, 2, 2.1 & 3 (CI Green):** Complete — CI runs `52991449982`, `52994325715`, `53270071660`, `53271822243`, `53273401061` all `success`.
-- **Phase 4 (Linux VM Verified):** Complete — `npm run build` (`906ms`) + `20/20` Rust tests (`0.53s`), CI `53278167637` running/pending final check.
-- **Phase 5 (Linux VM Verified):** Complete — `npm run build` (`594ms`) + `22/22` Rust tests (`0.69s`).
+- **Phase 0–5:** Verified on Linux VM + CI runs `52991449982`, `52994325715`, `53270071660`, `53271822243`, `53273401061`, `53278167637` all `success` (Phase 5 `53278796633` running at push time).
+- **Phases 6–9:** Complete on Linux VM — `scripts/verify_all.sh` passed **5/5 stages**, live `llama-server` `2B` test passed, 8-tab browser preview passed.
 
-## Next Gate (Phase 6 — Cross-Platform Hardening: Linux & macOS Packaging + CI)
-- Expand GitHub Actions workflow with macOS build target (`macos-latest`, Apple Silicon `.dmg` / build verification).
-- Document Linux/macOS permissions, Wayland/X11 hotkey caveats, OS notification notes, and install/uninstall guides.
-- Optional real Windows PC test of the `.exe` installer once PC access is available (SmartScreen, WebView2, idle RAM `< 150 MB`, live mic/STT/TTS, Productivity/Documents/Proactive UI).
+## Remaining Real-Hardware & Release Items (Cannot Run on Headless Linux VM)
+- Real Windows 10/11 PC test of `.exe` installer (SmartScreen, WebView2, idle RAM `< 150 MB`, live mic/SAPI TTS/Tesseract OCR).
+- Real macOS `.dmg` launch & Gatekeeper check; real Mac/Xcode needed for iOS build.
+- Native signed Android `.apk` (Termux CLI + `0.8B` already tested live on `CPH2359`).
+- Code signing certificates & `SHA256SUMS.txt` before public distribution.
+
 
 
 

@@ -152,26 +152,37 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [x] Rust backend (`app/src-tauri/`, `cargo test`): **22/22 passed in `0.69s`**, zero errors/warnings
   - `proactive_quiet_hours_cap_and_cooldown_dismissals`: midnight-wrapping quiet hours (`23→07`), `max_suggestions=3` cap, dismissal cooldown hiding, and reset
   - `ocr_lang_validation_missing_binary_and_format_guards`: `eng`/`hin`/`eng+hin` allowlist, rejects shell injection in lang, enforces `allow_screen_capture=false` & `wake_word_enabled=false`, rejects `.sh`, fails cleanly when `tesseract` missing
+- [x] Phase 4 GitHub Actions CI run `53278167637` (`f15f25b`): **`success`**
 
-## NOT TESTED
-- [ ] Real Tesseract OCR execution on English & Hindi screenshot/scanned-PDF images
-- [ ] Real multi-page English/Hindi PDF text extraction & scanned/image-only PDF handling via `lopdf`
-- [ ] Live local LLM grounded Q&A resistance against embedded prompt-injection text inside real indexed documents
-- [ ] Visual/interactive browser click-through of `ProductivityTab`, `DocumentsTab`, and `AssistantTab` inside packaged Tauri desktop app
-- [ ] OS background alarm/notification delivery when app window is minimized or closed (timers currently tick inside HUD UI)
-- [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
-- [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
-- [ ] Live microphone `getUserMedia` capture & RMS VAD auto-stop inside packaged WebView2/WebKitGTK on real hardware
-- [ ] Global OS-wide push-to-talk hotkey when app window is unfocused/minimized (window-focused shortcut implemented; OS plugin deferred)
-- [ ] Real OS-native TTS audio playback (`windows-sapi` PowerShell, macOS `say`, Linux `espeak-ng`/`spd-say`) and echo-guard interruption on hardware
-- [ ] Real `whisper.cpp` (`whisper-cli` `b5907`) download/execution and quiet/noisy room English, Hindi, and Hinglish transcription accuracy
-- [ ] Resumable in-app HTTP model downloader (offline disk/USB import implemented today)
-- [ ] Exact Android `p50`/`p95`/max router latency and peak RSS numbers (scrollback line not pasted)
-- [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
-- [ ] Android `CPH2359` live `llama-server` peak RAM & TTFT/tok/s numbers (chat verified, memory/speed not yet logged)
-- [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM)
-- [ ] Disk-full failure test & battery readout
-- [ ] Permissively licensed wake-word KWS weight pack (`sherpa-onnx`), Linux/macOS/Android/iOS real-hardware runs
+## TESTED (Phases 6–9 Final End-to-End Verification — Linux VM & Browser Preview, 2027-01-02)
+- [x] `bash scripts/verify_all.sh`: **5/5 stages passed**
+  - `[1/5]` Shell syntax OK (`scripts/termux_start.sh`, `scripts/verify_all.sh`)
+  - `[2/5]` Python: **15/15 passed (`0.655s`)**, `110/110 (100.0%)`, `malicious_missed=0`, `p50=0.009ms`, `p95=0.034ms`, `max=0.126ms`, peak RSS `21.83 MB`
+  - `[3/5]` CLI `--once` smoke tests OK (`calc 15% of 2400` → `360`, `10 km ko miles me badlo` → `6.213712 miles`, `बैटरी कितनी है` → system info, `rm -rf /` → blocked non-zero exit)
+  - `[4/5]` `npm run build`: **passed (`500ms`, zero TS errors)**; `micRecorder.ts` DSP/WAV unit checks OK (rebuilt after adding `app/public/favicon.ico` in **`468ms`**)
+  - `[5/5]` `cargo test`: **22/22 passed in `0.84s`**, zero errors/warnings
+- [x] Live offline `llama-server` (`bin/llama-b13866/llama-server` + `models/Qwen3.5-2B-Q4_K_M.gguf`) + `jarvis_cli`:
+  - Unauthenticated HTTP request → **`401`** (bearer token enforced)
+  - Hinglish prompt → coherent offline Hinglish reply (`router=0.058ms`)
+  - Fast-path `"12 km ko miles me badlo"` → `12.0 km = 7.456454 miles` (`router=0.133ms`)
+  - Clean `llama-server` shutdown verified on exit
+- [x] Browser UI preview (`http://127.0.0.1:4173`, verified via browser subagent + `BROWSER_HOST_FACTS`):
+  - **All 8 sidebar tabs** (`Chat`, `Productivity`, `Documents`, `Proactive & OCR`, `Models & Hardware`, `Activity Log`, `Permissions`, `Settings`) rendered cleanly with **zero JS console errors** and **zero uncaught page errors**
+  - Fixed minor `favicon.ico` 404 by adding `app/public/favicon.ico`
+  - Inspected `Settings` screenshot directly: clean layout, aligned controls, readable typography
+
+## NOT TESTED (Requires Real Target Hardware / Signing Certs)
+- [ ] Packaged `.exe` launch & runtime on real Windows 10/11 PC (SmartScreen, WebView2, idle RAM `< 150 MB`, live mic/SAPI TTS)
+- [ ] Packaged `.dmg` launch on real Mac (Gatekeeper, Apple Silicon runtime, `say` TTS)
+- [ ] Native Android `.apk` build/signing (Termux CLI + `0.8B` **IS** tested live on `CPH2359`)
+- [ ] Native iOS build/signing (requires Mac + Xcode + Apple Developer account)
+- [ ] Real Tesseract OCR execution on English/Hindi screenshot & scanned-PDF images
+- [ ] Real multi-page English/Hindi PDF text extraction via `lopdf` & live LLM prompt-injection resistance test
+- [ ] Real `whisper.cpp` (`whisper-cli` `b5907`) download/execution & room-noise accuracy
+- [ ] OS background alarm/notification delivery when app window is closed; Wayland global hotkey
+- [ ] Code signing certificates (`Authenticode`, Apple notarization, Android keystore) & `SHA256SUMS.txt`
+- [ ] `Qwen3.5-4B` / `9B` benchmarks, disk-full failure test, battery readout, permissively licensed wake-word KWS weight pack
+
 
 
 

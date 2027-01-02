@@ -99,6 +99,13 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Anti-spam Proactive Engine:** Strictly local signals (`reminder`, `low_disk`, `low_ram`, `high` priority `todo`), midnight-wrapping quiet hours (`23:00–07:00`), `max_suggestions: 3`, and `60`-min dismissal cooldown.
 - **Opt-in OCR Only:** `allow_screen_capture: false` by default (zero silent background screenshots). Uses Apache-2.0 `tesseract` + `tessdata_fast` (`eng`/`hin`/`eng+hin`) with fixed argv, 20 MiB cap, and prompt-injection scanning on extracted text.
 
+## D-016: Phases 6–9 Cross-Platform Packaging, Mobile Guardrails & Release Policy (2027-01-02)
+- **Phase 6 (Desktop CI):** Expanded GitHub Actions matrix to build Windows NSIS `.exe`, Linux `.deb`, and **macOS `.dmg`** (`macos-latest`, `minimumSystemVersion: 12.0`, valid `icon.icns`). All current CI builds are **unsigned** until release certificates are configured.
+- **Phase 7 (Android Termux):** `jarvis_cli/cli.py` now reads `/proc/meminfo` `MemAvailable` and drops automatically to `tier_0` below `4.0 GiB` free RAM (matching `CPH2359`'s `2.1 GiB`). Added `scripts/termux_start.sh` for one-command restart and clean shutdown.
+- **Phase 8 (iOS):** Documented in `docs/IOS.md`; native build requires Mac + Xcode + Apple Developer account (not available in current workspace).
+- **Phase 9 (Extensions & Governance):** MCP/plugins stay disabled by default (`docs/MCP_EXTENSIONS.md`), gated behind fail-closed `permissions.rs`. Added `docs/USER_GUIDE.md`, `docs/PRIVACY_SECURITY.md`, `docs/INSTALL.md`, and `scripts/verify_all.sh`.
+
+
 
 
 

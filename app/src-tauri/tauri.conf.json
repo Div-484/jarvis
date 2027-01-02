@@ -33,11 +33,15 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.icns"
     ],
     "resources": {
       "../../config/app.json": "config/app.json",
       "../../config/models.json": "config/models.json"
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
     },
     "windows": {
       "nsis": {
