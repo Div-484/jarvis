@@ -235,3 +235,28 @@ export async function searchDocuments(query: string, limit = 6) {
 export async function askDocuments(query: string, limit = 5) {
   return invoke<import("./types").DocQaResponse>("ask_documents", { query, limit });
 }
+
+// --- Phase 5: Privacy-Safe Proactive Help & Opt-In OCR ---
+export async function getProactiveSuggestions(ignoreQuietHours = false) {
+  return invoke<import("./types").ProactiveReport>("get_proactive_suggestions", { ignoreQuietHours });
+}
+
+export async function setProactiveEnabled(enabled: boolean) {
+  return invoke<boolean>("set_proactive_enabled", { enabled });
+}
+
+export async function dismissSuggestion(id: string) {
+  return invoke<boolean>("dismiss_suggestion", { id });
+}
+
+export async function resetSuggestionDismissals() {
+  return invoke<boolean>("reset_suggestion_dismissals");
+}
+
+export async function getOcrStatus() {
+  return invoke<import("./types").OcrStatus>("get_ocr_status");
+}
+
+export async function runOcrOnImage(imagePath: string, lang?: string) {
+  return invoke<import("./types").OcrResult>("run_ocr_on_image", { imagePath, lang });
+}

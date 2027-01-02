@@ -98,6 +98,48 @@ impl Default for VoiceConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProactiveConfig {
+    pub enabled: bool,
+    pub quiet_hours_start: u32,
+    pub quiet_hours_end: u32,
+    pub cooldown_minutes: u64,
+    pub max_suggestions: usize,
+    pub low_disk_warn_gb: f64,
+    pub low_ram_warn_gb: f64,
+}
+
+impl Default for ProactiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            quiet_hours_start: 23,
+            quiet_hours_end: 7,
+            cooldown_minutes: 60,
+            max_suggestions: 3,
+            low_disk_warn_gb: 15.0,
+            low_ram_warn_gb: 2.5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OcrConfig {
+    pub enabled: bool,
+    pub default_lang: String,
+    pub allow_screen_capture: bool,
+}
+
+impl Default for OcrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_lang: "eng".into(),
+            allow_screen_capture: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppFile {
     pub schema_version: u32,
@@ -109,6 +151,10 @@ pub struct AppFile {
     pub permissions: PermissionsConfig,
     #[serde(default)]
     pub voice: VoiceConfig,
+    #[serde(default)]
+    pub proactive: ProactiveConfig,
+    #[serde(default)]
+    pub ocr: OcrConfig,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +170,8 @@ pub struct AppConfig {
     pub max_search_results: usize,
     pub permissions: PermissionsConfig,
     pub voice: VoiceConfig,
+    pub proactive: ProactiveConfig,
+    pub ocr: OcrConfig,
     pub model_tiers: BTreeMap<String, ModelTier>,
 }
 
@@ -193,6 +241,8 @@ impl AppConfig {
             max_search_results: app.storage.max_search_results.max(1),
             permissions: app.permissions,
             voice: app.voice,
+            proactive: app.proactive,
+            ocr: app.ocr,
             model_tiers: models.tiers,
         })
     }

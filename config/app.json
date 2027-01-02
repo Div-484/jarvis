@@ -51,6 +51,20 @@
     "selected_mic": null,
     "show_transcript_before_action": true
   },
+  "proactive": {
+    "enabled": true,
+    "quiet_hours_start": 23,
+    "quiet_hours_end": 7,
+    "cooldown_minutes": 60,
+    "max_suggestions": 3,
+    "low_disk_warn_gb": 15.0,
+    "low_ram_warn_gb": 2.5
+  },
+  "ocr": {
+    "enabled": true,
+    "default_lang": "eng",
+    "allow_screen_capture": false
+  },
   "language": {
     "supported": [
       "en",

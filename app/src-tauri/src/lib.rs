@@ -14,6 +14,8 @@ use core::memory::{
     RoutineRecord, TodoRecord,
 };
 use core::models::{delete_installed_model, import_model_from_disk, list_models, ModelStatus};
+use core::ocr::{extract_text_from_image, ocr_status as check_ocr_status, OcrResult, OcrStatus};
+use core::proactive::{ProactiveEngine, ProactiveReport};
 use core::sidecar::{SidecarManager, SidecarStatus};
 use core::tools::execute_tool;
 use core::voice::{VoiceManager, VoiceStatus};
@@ -36,6 +38,7 @@ pub struct AppState {
     pub pending_approvals: Mutex<HashMap<String, PendingApproval>>,
     pub sidecar: Mutex<SidecarManager>,
     pub voice: Mutex<VoiceManager>,
+    pub proactive: Mutex<ProactiveEngine>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -896,6 +899,92 @@ async fn ask_documents(
     }
 }
 
+// --- Phase 5: Privacy-Safe Proactive Help & Opt-In OCR ---
+#[tauri::command]
+fn get_proactive_suggestions(
+    ignore_quiet_hours: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<ProactiveReport, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let hw = probe_hardware(&cfg.data_dir, &cfg.model_tiers);
+    let (reminders, todos) = {
+        let mem = state.memory.lock().map_err(|_| "Memory lock poisoned.")?;
+        (mem.list_reminders(false)?, mem.list_todos(false)?)
+    };
+    let mut proactive = state.proactive.lock().map_err(|_| "Proactive lock poisoned.")?;
+    let report = proactive.evaluate(
+        &cfg.proactive,
+        &hw,
+        &reminders,
+        &todos,
+        chrono::Utc::now(),
+        ProactiveEngine::current_local_hour(),
+        ignore_quiet_hours.unwrap_or(false),
+    );
+    Ok(report)
+}
+
+#[tauri::command]
+fn set_proactive_enabled(enabled: bool, state: State<'_, AppState>) -> Result<bool, String> {
+    let mut cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?;
+    let mut proactive = state.proactive.lock().map_err(|_| "Proactive lock poisoned.")?;
+    cfg.proactive.enabled = enabled;
+    proactive.enabled = enabled;
+    state.audit.log("proactive_toggled", "ok", Some("set_proactive_enabled"), Some("write"), Some("ui"), json!({ "enabled": enabled }));
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn dismiss_suggestion(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let cooldown = state
+        .config
+        .lock()
+        .map_err(|_| "Config lock poisoned.")?
+        .proactive
+        .cooldown_minutes;
+    let mut proactive = state.proactive.lock().map_err(|_| "Proactive lock poisoned.")?;
+    proactive.dismiss(&id, cooldown, chrono::Utc::now().timestamp());
+    state.audit.log("suggestion_dismissed", "ok", Some("dismiss_suggestion"), Some("write"), Some("ui"), json!({ "id": id }));
+    Ok(true)
+}
+
+#[tauri::command]
+fn reset_suggestion_dismissals(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut proactive = state.proactive.lock().map_err(|_| "Proactive lock poisoned.")?;
+    proactive.reset_dismissals();
+    Ok(true)
+}
+
+#[tauri::command]
+fn get_ocr_status(state: State<'_, AppState>) -> Result<OcrStatus, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    Ok(check_ocr_status(&cfg))
+}
+
+#[tauri::command]
+fn run_ocr_on_image(
+    image_path: String,
+    lang: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OcrResult, String> {
+    let cfg = state.config.lock().map_err(|_| "Config lock poisoned.")?.clone();
+    let res = extract_text_from_image(
+        &cfg,
+        &PathBuf::from(&image_path),
+        lang.as_deref().unwrap_or(&cfg.ocr.default_lang),
+        None,
+    );
+    state.audit.log(
+        "ocr_run",
+        if res.is_ok() { "ok" } else { "error" },
+        Some("run_ocr_on_image"),
+        Some("read"),
+        Some("ui"),
+        json!({ "ok": res.is_ok(), "lang": lang.unwrap_or_else(|| cfg.ocr.default_lang.clone()) }),
+    );
+    res
+}
+
 #[tauri::command]
 fn get_audit_log(limit: Option<usize>, state: State<'_, AppState>) -> Vec<AuditEntry> {
     state.audit.recent(limit.unwrap_or(50))
@@ -954,6 +1043,7 @@ pub fn run() {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| generate_session_token().unwrap_or_default());
             let voice_mgr = VoiceManager::from_config(&cfg.voice);
+            let proactive_mgr = ProactiveEngine::from_config(&cfg.proactive);
 
             audit.log(
                 "app_started",
@@ -978,6 +1068,7 @@ pub fn run() {
                 pending_approvals: Mutex::new(HashMap::new()),
                 sidecar: Mutex::new(SidecarManager::new()),
                 voice: Mutex::new(voice_mgr),
+                proactive: Mutex::new(proactive_mgr),
             });
             Ok(())
         })
@@ -1031,6 +1122,12 @@ pub fn run() {
             delete_indexed_doc,
             search_documents,
             ask_documents,
+            get_proactive_suggestions,
+            set_proactive_enabled,
+            dismiss_suggestion,
+            reset_suggestion_dismissals,
+            get_ocr_status,
+            run_ocr_on_image,
             get_audit_log,
             wipe_all_data
         ])
@@ -1652,6 +1749,87 @@ mod tests {
         assert!(parse_document(&cfg, "bad.pdf").unwrap_err().contains("Invalid PDF"));
         fs::write(ws.join("broken.pdf"), b"%PDF-1.4 truncated garbage").unwrap();
         assert!(parse_document(&cfg, "broken.pdf").is_err());
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn proactive_quiet_hours_cap_and_cooldown_dismissals() {
+        use super::core::hardware::HardwareInfo;
+        use super::core::proactive::{is_in_quiet_hours, ProactiveEngine};
+
+        // Midnight-wrapping quiet hours (23:00 -> 07:00)
+        assert!(is_in_quiet_hours(23, 23, 7));
+        assert!(is_in_quiet_hours(2, 23, 7));
+        assert!(!is_in_quiet_hours(12, 23, 7));
+        assert!(!is_in_quiet_hours(7, 23, 7));
+        assert!(!is_in_quiet_hours(10, 10, 10));
+
+        let tmp = temp_dir("proact");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        let mem = MemoryStore::open(&tmp.join("jarvis.db")).unwrap();
+        mem.add_todo("Urgent task A", "high", None).unwrap();
+        mem.add_todo("Urgent task B", "high", None).unwrap();
+        let hw = HardwareInfo {
+            os: "linux".into(),
+            os_version: "24.04".into(),
+            arch: "x86_64".into(),
+            cpu_brand: "Test".into(),
+            cpu_cores: 4,
+            ram_total_gb: 8.0,
+            ram_available_gb: 1.5, // triggers low_ram
+            disk_total_gb: 100.0,
+            disk_free_gb: 10.0, // triggers low_disk
+            recommended_tier: "tier_0".into(),
+        };
+        let todos = mem.list_todos(false).unwrap();
+        let now = chrono::Utc::now();
+        let mut engine = ProactiveEngine::from_config(&cfg.proactive);
+
+        // Quiet hours suppress proactive alerts cleanly.
+        let q_rep = engine.evaluate(&cfg.proactive, &hw, &[], &todos, now, 1, false);
+        assert!(q_rep.quiet_hours_active);
+        assert!(q_rep.suggestions.is_empty());
+
+        // Daytime returns capped max_suggestions (3).
+        let day_rep = engine.evaluate(&cfg.proactive, &hw, &[], &todos, now, 12, false);
+        assert_eq!(day_rep.suggestions.len(), 3);
+
+        // Dismissing low_disk hides it during cooldown, then reset restores it.
+        engine.dismiss("system:low_disk", 60, now.timestamp());
+        let after = engine.evaluate(&cfg.proactive, &hw, &[], &todos, now, 12, false);
+        assert!(!after.suggestions.iter().any(|s| s.id == "system:low_disk"));
+        assert_eq!(after.dismissed_count, 1);
+
+        engine.reset_dismissals();
+        let restored = engine.evaluate(&cfg.proactive, &hw, &[], &todos, now, 12, false);
+        assert!(restored.suggestions.iter().any(|s| s.id == "system:low_disk"));
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn ocr_lang_validation_missing_binary_and_format_guards() {
+        use super::core::ocr::{extract_text_from_image, validate_ocr_lang};
+
+        assert_eq!(validate_ocr_lang("eng").unwrap(), "eng");
+        assert_eq!(validate_ocr_lang("HIN").unwrap(), "hin");
+        assert_eq!(validate_ocr_lang("eng+hin").unwrap(), "eng+hin");
+        assert!(validate_ocr_lang("eng; rm -rf /").is_err());
+
+        let tmp = temp_dir("ocr");
+        let cfg = AppConfig::load(&root_config_dir(), &tmp).unwrap();
+        assert!(!cfg.ocr.allow_screen_capture); // Opt-in OFF by default!
+        assert!(!cfg.voice.wake_word_enabled); // Wake word locked OFF pending clean weights!
+
+        let bad_ext = tmp.join("script.sh");
+        fs::write(&bad_ext, b"echo hi").unwrap();
+        assert!(extract_text_from_image(&cfg, &bad_ext, "eng", None).is_err());
+
+        let img = tmp.join("shot.png");
+        fs::write(&img, b"\x89PNG\r\n\x1a\n").unwrap();
+        let err = extract_text_from_image(&cfg, &img, "eng", Some(&tmp.join("no_tesseract"))).unwrap_err();
+        assert!(err.contains("not found"));
 
         let _ = fs::remove_dir_all(tmp);
     }

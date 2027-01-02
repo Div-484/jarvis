@@ -223,3 +223,35 @@ export interface DocQaResponse {
   injection_warning: boolean;
   hits: DocChunkHit[];
 }
+
+export interface Suggestion {
+  id: string;
+  category: string;
+  severity: string;
+  title: string;
+  detail: string;
+}
+
+export interface ProactiveReport {
+  enabled: boolean;
+  quiet_hours_active: boolean;
+  quiet_hours_window: string;
+  suggestions: Suggestion[];
+  dismissed_count: number;
+}
+
+export interface OcrStatus {
+  enabled: boolean;
+  allow_screen_capture: boolean;
+  tesseract_found: boolean;
+  tesseract_path: string | null;
+  languages: string[];
+  license: string;
+}
+
+export interface OcrResult {
+  source_label: string;
+  lang: string;
+  text: string;
+  untrusted_flags: string[];
+}

@@ -43,8 +43,10 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 | `Qwen/Qwen3.5` (0.8B / 2B / 4B / 9B) | Apache 2.0 | Hugging Face `Qwen/Qwen3.5-2B`, `Qwen3.5-4B`, `Qwen3.5-9B` (checked 2026-12-31) | Preserve Apache 2.0 notice + verify derivative GGUF card before distribution |
 | SQLite | Public Domain | Pending official page re-check in Phase 0 | N/A |
 | SQLCipher (if chosen for DB encryption) | Pending check | NOT YET VERIFIED | Must verify license + cross-platform Windows/mobile build cost before Phase 3 |
-| Wake word (`sherpa-onnx` / `openWakeWord` + weight files) | Pending check | NOT YET VERIFIED | Verify engine AND each wake-word weight file separately in Phase 5 |
-| TTS upgrade (Piper / Kokoro-82M) | Pending check | Kokoro-82M Apache 2.0 noted in search; verify exact repo/voice files before bundling | Re-verify every voice pack license individually |
+| `k2-fsa/sherpa-onnx` | Apache-2.0 (engine) | GitHub API SPDX (checked 2027-01-02) | KWS weight packs must be audited individually before enabling |
+| `dscripka/openWakeWord` | Apache-2.0 (code) / **`CC-BY-NC-SA-4.0`** (`hey_jarvis` weights!) | GitHub API + raw `README.md` (checked 2027-01-02) | **Do NOT bundle pre-trained `hey_jarvis` weights** (NonCommercial-ShareAlike training data) |
+| `tesseract-ocr/tesseract` & `tessdata_fast` | Apache-2.0 | GitHub API SPDX (checked 2027-01-02) | Approved for opt-in local OCR (`eng` / `hin` packs) |
+| `hexgrad/Kokoro-82M` (optional Tier 2/3 TTS) | Apache-2.0 | Hugging Face API card (checked 2027-01-02) | Re-verify every voice pack file before bundling |
 
 ## D-007: Open Risks Flagged from Master Prompt v2
 - **Tier 1 RAM Target (`< ~3 GB` app + models):** Tight when `qwen3.5:2b` (~2.7 GB download) runs alongside STT. Plan: lazy load/unload STT and LLM separately; measure real peak RAM in Phase 0.
@@ -91,6 +93,12 @@ Record of architectural, product, licensing, and engineering decisions for JARVI
 - **Strict Sandbox & Caps:** `resolve_sandboxed_doc()` confines reads to `allowed_search_dirs` (rejects `..`, absolute/drive paths, symlinks). Size caps: 2 MiB text / 10 MiB PDF / 200 chunks per doc.
 - **Untrusted-Document Defense:** `scan_injection_flags()` flags directive/override/command patterns inside docs; `format_untrusted_context()` wraps excerpts inside `<untrusted_document source="..." ref="...">` tags and neutralizes closing tag breakouts (`[/untrusted_document]`). Local LLM lock is released strictly before `.await`.
 - **Offline Fallback:** When local LLM is stopped, `ask_documents` still returns cited extractive FTS5 excerpts (`[file · lines/page]`).
+
+## D-015: Phase 5 Wake-Word License Block, Proactive Guardrails & Opt-In OCR (2027-01-02)
+- **Wake word kept OFF:** Live audit confirmed `dscripka/openWakeWord` pre-trained `hey_jarvis` weights are **`CC-BY-NC-SA-4.0`** (NonCommercial-ShareAlike), so they MUST NOT be bundled in JARVIS. `k2-fsa/sherpa-onnx` engine is `Apache-2.0`, awaiting an individually audited permissive KWS weight pack.
+- **Anti-spam Proactive Engine:** Strictly local signals (`reminder`, `low_disk`, `low_ram`, `high` priority `todo`), midnight-wrapping quiet hours (`23:00–07:00`), `max_suggestions: 3`, and `60`-min dismissal cooldown.
+- **Opt-in OCR Only:** `allow_screen_capture: false` by default (zero silent background screenshots). Uses Apache-2.0 `tesseract` + `tessdata_fast` (`eng`/`hin`/`eng+hin`) with fixed argv, 20 MiB cap, and prompt-injection scanning on extracted text.
+
 
 
 

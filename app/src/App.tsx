@@ -11,6 +11,7 @@ import {
   Send,
   Settings,
   Shield,
+  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -41,6 +42,7 @@ import {
 } from "./api";
 import { MicRecorder } from "./audio/micRecorder";
 import { ApprovalModal } from "./components/ApprovalModal";
+import { AssistantTab } from "./components/AssistantTab";
 import { DocumentsTab } from "./components/DocumentsTab";
 import { Orb } from "./components/Orb";
 import { ProductivityTab } from "./components/ProductivityTab";
@@ -55,7 +57,15 @@ import type {
   VoiceStatus,
 } from "./types";
 
-type TabId = "chat" | "productivity" | "documents" | "models" | "audit" | "privacy" | "settings";
+type TabId =
+  | "chat"
+  | "productivity"
+  | "documents"
+  | "assistant"
+  | "models"
+  | "audit"
+  | "privacy"
+  | "settings";
 
 const QUICK_PROMPTS = [
   "calc 15% of 2400",
@@ -583,6 +593,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`nav-btn ${tab === "assistant" ? "active" : ""}`}
+            onClick={() => setTab("assistant")}
+          >
+            <Sparkles size={16} aria-hidden="true" /> Proactive & OCR
+          </button>
+          <button
+            type="button"
             className={`nav-btn ${tab === "models" ? "active" : ""}`}
             onClick={() => setTab("models")}
           >
@@ -680,6 +697,8 @@ export default function App() {
           {tab === "productivity" && <ProductivityTab />}
 
           {tab === "documents" && <DocumentsTab />}
+
+          {tab === "assistant" && <AssistantTab />}
 
           {tab === "models" && (
             <>

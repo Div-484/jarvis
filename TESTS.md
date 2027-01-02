@@ -142,10 +142,22 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
   - `docs_fts5_search_hindi_english_reindex_and_wipe`: EN + Devanagari Hindi `.md` FTS5 indexing/search, injection warning tagging, stale-chunk replacement on re-index, EN/Hinglish/Hindi `doc_search` routes, and `wipe_all()` cleanup
   - `docs_sandbox_blocks_traversal_and_rejects_bad_pdf`: blocks `../secret.txt`, `/etc/passwd`, unsupported `.exe`, invalid/truncated PDF headers cleanly
 
+## TESTED (Phase 5 — Linux VM Build, License Audit & Rust Unit Tests, 2027-01-02)
+- [x] Official upstream license audits verified live via GitHub API / Hugging Face API / `openWakeWord` raw `README.md`:
+  - `dscripka/openWakeWord`: code `Apache-2.0`, `hey_jarvis` pre-trained weights **`CC-BY-NC-SA-4.0`** (blocked from bundling)
+  - `k2-fsa/sherpa-onnx`: `Apache-2.0` (engine; KWS weight files still require per-pack check)
+  - `tesseract-ocr/tesseract` + `tessdata_fast`: `Apache-2.0`
+  - `hexgrad/Kokoro-82M`: `Apache-2.0`
+- [x] Frontend (`app/`, `npm run build` = `tsc --noEmit && vite build`): zero TS errors, built in **`594ms`** (`index.html` `0.41 kB`, CSS `6.18 kB`, JS `287.82 kB` / `87.00 kB` gzip)
+- [x] Rust backend (`app/src-tauri/`, `cargo test`): **22/22 passed in `0.69s`**, zero errors/warnings
+  - `proactive_quiet_hours_cap_and_cooldown_dismissals`: midnight-wrapping quiet hours (`23→07`), `max_suggestions=3` cap, dismissal cooldown hiding, and reset
+  - `ocr_lang_validation_missing_binary_and_format_guards`: `eng`/`hin`/`eng+hin` allowlist, rejects shell injection in lang, enforces `allow_screen_capture=false` & `wake_word_enabled=false`, rejects `.sh`, fails cleanly when `tesseract` missing
+
 ## NOT TESTED
+- [ ] Real Tesseract OCR execution on English & Hindi screenshot/scanned-PDF images
 - [ ] Real multi-page English/Hindi PDF text extraction & scanned/image-only PDF handling via `lopdf`
 - [ ] Live local LLM grounded Q&A resistance against embedded prompt-injection text inside real indexed documents
-- [ ] Visual/interactive browser click-through of `ProductivityTab` and `DocumentsTab` inside packaged Tauri desktop app
+- [ ] Visual/interactive browser click-through of `ProductivityTab`, `DocumentsTab`, and `AssistantTab` inside packaged Tauri desktop app
 - [ ] OS background alarm/notification delivery when app window is minimized or closed (timers currently tick inside HUD UI)
 - [ ] Live `sidecar.rs` spawning real `llama-b13866/llama-server` on Linux/Windows inside Tauri GUI
 - [ ] Packaged GUI launch & visual inspection on real Windows 10/11 PC (incl. SmartScreen, WebView2, idle RAM `< 150 MB` check)
@@ -158,9 +170,9 @@ Truthful record of what has been TESTED and NOT TESTED. Never mark an item teste
 - [ ] `Qwen3.5-4B` / `9B` benchmarks (only `0.8B` and `2B` tested so far)
 - [ ] Android `CPH2359` live `llama-server` peak RAM & TTFT/tok/s numbers (chat verified, memory/speed not yet logged)
 - [ ] Real `llama.cpp` run on Windows PC (i5-U, 8 GB RAM)
-- [ ] Disk-full failure test
-- [ ] Battery readout (not implemented yet)
-- [ ] Wake word (`sherpa-onnx` / `openWakeWord` licenses & accuracy), Linux/macOS/Android/iOS real-hardware runs
+- [ ] Disk-full failure test & battery readout
+- [ ] Permissively licensed wake-word KWS weight pack (`sherpa-onnx`), Linux/macOS/Android/iOS real-hardware runs
+
 
 
 
